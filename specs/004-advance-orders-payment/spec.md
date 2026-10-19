@@ -86,6 +86,22 @@ pedido, sin intervención de cajero ni cocinero.
 - **FR-009**: Un pedido pagado MUST quedar visible para cocina en estado
   Pagado (el módulo de cocina se implementa en el sprint siguiente).
 
+### Requisitos en sintaxis EARS
+
+Reescritura de tres requisitos de esta feature con el patrón EARS (Easy
+Approach to Requirements Syntax); el FR original se conserva arriba como
+referencia.
+
+- **FR-009 (evento)**: **WHEN** un usuario intenta crear un pedido anticipado y
+  faltan menos de 10 minutos para la hora de corte, **THEN** el sistema MUST
+  rechazar la creación y MUST informar el motivo con un mensaje claro.
+- **FR-014 (comportamiento no deseado)**: **IF** el pago de un pedido no se
+  confirma, **THEN** el sistema MUST mantener el pedido sin estado Pagado y
+  MUST informar el resultado sin exponer detalles internos.
+- **FR-015 (ubicuo)**: El sistema MUST mantener, en todo momento, un estado
+  válido de pedido (en este sprint: `Pendiente`, `Pagado` o `Cancelado`) para
+  cada pedido registrado.
+
 ### Key Entities
 
 - **Pedido**: solicitud con folio, origen anticipado, total, estado actual y
