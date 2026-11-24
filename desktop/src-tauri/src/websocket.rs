@@ -15,6 +15,8 @@ use axum::Router;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::{self, error::RecvError};
 
+use crate::sync::ResumenSync;
+
 /// Los cuatro eventos que el anfitrión puede difundir.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TipoEvento {
@@ -116,6 +118,34 @@ pub fn emitir_pedido_actualizado(
         TipoEvento::PedidoActualizado,
         Some(pedido_id.to_string()),
         payload,
+    )
+}
+
+/// Avisa a todas las pantallas de que terminó una pasada de sincronización.
+/// El resumen permite al banner mostrar cuántos pedidos quedaron confirmados.
+pub fn emitir_cola_sincronizada(
+    canal: &CanalEventos,
+    resumen: &ResumenSync,
+) -> Result<usize, ErrorWebSocket> {
+    emitir(
+        canal,
+        TipoEvento::ColaSincronizada,
+        None,
+        serde_json::to_value(resumen).unwrap_or(serde_json::Value::Null),
+    )
+}
+
+/// Avisa de si la API volvió a estar disponible, sin esperar a que el cajero
+/// recargue la pantalla ni confirme nada (FR-006, FR-007).
+pub fn emitir_conexion_cambiada(
+    canal: &CanalEventos,
+    en_linea: bool,
+) -> Result<usize, ErrorWebSocket> {
+    emitir(
+        canal,
+        TipoEvento::ConexionCambiada,
+        None,
+        serde_json::json!({ "en_linea": en_linea }),
     )
 }
 

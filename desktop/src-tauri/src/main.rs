@@ -8,7 +8,7 @@ use chrono::Utc;
 use desktop::queue::{ColaLocal, EstadoCola, OperacionCola};
 use desktop::session::{EstadoSesion, SesionLocal};
 use desktop::sync::{en_linea, sincronizar_cola, ClienteRender, ConfigReintento, ResumenSync};
-use desktop::websocket::{self, CanalEventos, TipoEvento};
+use desktop::websocket::{self, CanalEventos};
 use tauri::{Manager, State};
 use uuid::Uuid;
 
@@ -178,20 +178,12 @@ async fn sincronizar(estado: State<'_, EstadoApp>) -> Result<ResumenSync, String
         .await
         .map_err(|e| e.to_string())?;
 
-    if let Err(error) = websocket::emitir(
-        &estado.eventos,
-        TipoEvento::ColaSincronizada,
-        None,
-        serde_json::to_value(&resumen).unwrap_or(serde_json::Value::Null),
-    ) {
+    if let Err(error) = websocket::emitir_cola_sincronizada(&estado.eventos, &resumen) {
         eprintln!("No se pudo difundir el evento: {error}");
     }
-    if let Err(error) = websocket::emitir(
-        &estado.eventos,
-        TipoEvento::ConexionCambiada,
-        None,
-        serde_json::json!({ "en_linea": en_linea(&resumen) }),
-    ) {
+    if let Err(error) =
+        websocket::emitir_conexion_cambiada(&estado.eventos, en_linea(&resumen))
+    {
         eprintln!("No se pudo difundir el evento: {error}");
     }
 

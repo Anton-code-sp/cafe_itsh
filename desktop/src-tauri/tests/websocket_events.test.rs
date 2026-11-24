@@ -6,9 +6,10 @@
 
 use axum::http::HeaderMap;
 use desktop::queue::{ColaLocal, OperacionCola};
+use desktop::sync::ResumenSync;
 use desktop::websocket::{
-    senal_reanudada, token_de_peticion, CanalEventos, EventoWebSocket, TipoEvento, CABECERA_TOKEN,
-    PROTOCOLO_TOKEN,
+    emitir_cola_sincronizada, emitir_conexion_cambiada, senal_reanudada, token_de_peticion,
+    CanalEventos, EventoWebSocket, TipoEvento, CABECERA_TOKEN, PROTOCOLO_TOKEN,
 };
 
 fn operacion(id: &str, clave: &str, tipo: &str, payload: &str) -> OperacionCola {
@@ -89,6 +90,44 @@ async fn guardar_un_cambio_de_estado_emite_pedido_actualizado() {
     assert_eq!(evento.payload["estado"], "En preparación");
     assert_eq!(evento.payload["accion"], "start");
     assert!(!evento.emitido_en.is_empty(), "toda difusión lleva su hora");
+}
+
+#[tokio::test]
+async fn terminar_una_pasada_emite_cola_sincronizada_con_el_resumen() {
+    let canal = CanalEventos::nuevo();
+    let mut receptor = canal.suscribir();
+    let resumen = ResumenSync {
+        enviadas: 2,
+        duplicados: 1,
+        conflictos: 0,
+        fallidas: 0,
+    };
+
+    assert_eq!(emitir_cola_sincronizada(&canal, &resumen).unwrap(), 1);
+    let evento: EventoWebSocket =
+        serde_json::from_str(&receptor.recv().await.unwrap()).unwrap();
+    assert_eq!(evento.tipo, TipoEvento::ColaSincronizada);
+    assert_eq!(evento.payload["enviadas"], 2);
+    assert_eq!(evento.payload["duplicados"], 1);
+    assert_eq!(evento.payload["conflictos"], 0);
+    assert!(!evento.emitido_en.is_empty());
+}
+
+#[tokio::test]
+async fn la_reconexion_emite_conexion_cambiada_hacia_las_pantallas() {
+    let canal = CanalEventos::nuevo();
+    let mut receptor = canal.suscribir();
+
+    emitir_conexion_cambiada(&canal, true).unwrap();
+    let evento: EventoWebSocket =
+        serde_json::from_str(&receptor.recv().await.unwrap()).unwrap();
+    assert_eq!(evento.tipo, TipoEvento::ConexionCambiada);
+    assert_eq!(evento.payload["en_linea"], true);
+
+    emitir_conexion_cambiada(&canal, false).unwrap();
+    let evento: EventoWebSocket =
+        serde_json::from_str(&receptor.recv().await.unwrap()).unwrap();
+    assert_eq!(evento.payload["en_linea"], false);
 }
 
 #[test]
