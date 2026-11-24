@@ -122,6 +122,11 @@ pub struct ResumenSync {
     pub duplicados: usize,
     pub conflictos: usize,
     pub fallidas: usize,
+    /// Pedidos cobrados offline que la API rechazó con 400 porque el precio
+    /// vigente ya no cubre el monto cobrado. No son fallos de red: se reportan
+    /// al usuario para que revise el pedido antes de reintentar (Critical 2).
+    #[serde(default, rename = "desacuerdosPrecio")]
+    pub desacuerdos_precio: usize,
 }
 
 /// Recupera el acceso a la cola aunque otro hilo haya dejado el mutex
@@ -148,7 +153,7 @@ fn reintentable(error: &ErrorSync) -> bool {
 /// Estado de conexión que se difunde al terminar una pasada.
 /// Un conflicto no es sincronización correcta: no anunciamos "todo en línea".
 pub fn en_linea(resumen: &ResumenSync) -> bool {
-    resumen.fallidas == 0 && resumen.conflictos == 0
+    resumen.fallidas == 0 && resumen.conflictos == 0 && resumen.desacuerdos_precio == 0
 }
 
 /// Envía todas las operaciones `en_cola`, con reintento ante fallo de red.
@@ -240,6 +245,18 @@ async fn sincronizar_una<C: ClienteApi>(
                 // Retroceso exponencial: 500 ms, 1 s, 2 s… configurables en pruebas.
                 sleep(Duration::from_millis(espera_para_intento(config, intento))).await;
             }
+            Err(ErrorSync::Api(400, cuerpo))
+                if es_desacuerdo_precio(&operacion.tipo, &cuerpo) =>
+            {
+                // Decisión (Critical 2): NO congelamos el total en el backend.
+                // `orderService.ts` recalcula con precios vigentes; si el
+                // precio subió desde el cobro offline, el 400 se reporta al
+                // usuario como desacuerdo de precio y la operación vuelve a
+                // `en_cola` para que la revise, en vez de fallar en silencio.
+                acceso_cola(cola)?.marcar_en_cola(id)?;
+                resumen.desacuerdos_precio += 1;
+                return Ok(());
+            }
             Err(_) => {
                 // Un 4xx distinto de 409 no se reintenta, pero tampoco puede
                 // quedarse en `enviando`: vuelve a la cola para revisarlo.
@@ -258,6 +275,128 @@ fn guardar_sincronizado(cola: &Arc<Mutex<ColaLocal>>, id: &str) -> Result<(), Er
     let cuando = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     acceso_cola(cola)?.marcar_sincronizado(id, &cuando)?;
     Ok(())
+}
+
+/// Un 400 de `pedido_mostrador` que mencione el monto recibido es un
+/// desacuerdo de precio con el cobrado offline, no un fallo de red ni un
+/// conflicto de menú. Se decides así para no alterar la lógica monetaria del
+/// backend: el total sigue calculándose con los precios vigentes y el
+/// desacuerdo se explica al cajero en el banner (Critical 2).
+pub fn es_desacuerdo_precio(tipo: &str, cuerpo: &str) -> bool {
+    tipo == "pedido_mostrador"
+        && (cuerpo.contains("monto recibido es menor") || cuerpo.contains("montoRecibido"))
+}
+
+/// Convierte centavos enteros a la cadena decimal que exige `createCounterOrderSchema`.
+fn centavos_a_decimal(centavos: i64) -> String {
+    let signo = if centavos < 0 { "-" } else { "" };
+    let absoluto = centavos.unsigned_abs();
+    format!("{signo}{}.{:02}", absoluto / 100, absoluto % 100)
+}
+
+/// Traduce el payload guardado por `cola.ts` al contrato real de
+/// `POST /api/counter/orders` (Critical 2). La cola guarda `montoRecibidoCentavos`
+/// y `clienteNombre: null`, pero el schema exige `montoRecibido` como cadena
+/// decimal y `clienteNombre` como string opcional; además `items` sólo admite
+/// `menuDiaId` y `cantidad`.
+pub fn cuerpo_counter_order(payload: &str) -> Result<String, ErrorSync> {
+    let datos: Value = serde_json::from_str(payload)
+        .map_err(|e| ErrorSync::Api(400, format!("cuerpo de cola inválido: {e}")))?;
+
+    let items = datos
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| ErrorSync::Api(400, "faltan items en el pedido encolado".to_string()))?
+        .iter()
+        .map(|item| {
+            let menu_dia_id = item.get("menuDiaId").and_then(Value::as_i64).ok_or_else(|| {
+                ErrorSync::Api(400, "item sin menuDiaId válido".to_string())
+            })?;
+            let cantidad = item
+                .get("cantidad")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| ErrorSync::Api(400, "item sin cantidad válida".to_string()))?;
+            Ok(serde_json::json!({ "menuDiaId": menu_dia_id, "cantidad": cantidad }))
+        })
+        .collect::<Result<Vec<Value>, ErrorSync>>()?;
+
+    if items.is_empty() {
+        return Err(ErrorSync::Api(
+            400,
+            "el pedido encolado no tiene items".to_string(),
+        ));
+    }
+
+    let centavos = datos
+        .get("montoRecibidoCentavos")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| {
+            ErrorSync::Api(400, "falta montoRecibidoCentavos en el pedido encolado".to_string())
+        })?;
+    if centavos <= 0 {
+        return Err(ErrorSync::Api(
+            400,
+            "el monto recibido encolado debe ser mayor a 0".to_string(),
+        ));
+    }
+
+    let mut cuerpo = serde_json::json!({
+        "items": items,
+        "montoRecibido": centavos_a_decimal(centavos),
+    });
+    if let Some(nombre) = datos
+        .get("clienteNombre")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|nombre| !nombre.is_empty())
+    {
+        cuerpo["clienteNombre"] = serde_json::Value::String(nombre.to_string());
+    }
+
+    serde_json::to_string(&cuerpo)
+        .map_err(|e| ErrorSync::Api(400, format!("no se pudo serializar el cuerpo: {e}")))
+}
+
+/// Cuerpo que se envía realmente según el tipo de operación.
+pub fn cuerpo_para(tipo: &str, payload: &str) -> Result<String, ErrorSync> {
+    match tipo {
+        "pedido_mostrador" => cuerpo_counter_order(payload),
+        "cambio_menu" => {
+            let datos: Value = serde_json::from_str(payload)
+                .map_err(|e| ErrorSync::Api(400, format!("cuerpo inválido: {e}")))?;
+            let cambios = datos.get("cambios").cloned().unwrap_or(Value::Null);
+            if !cambios.is_object() {
+                return Err(ErrorSync::Api(
+                    400,
+                    "falta el objeto `cambios` en la operación de menú".to_string(),
+                ));
+            }
+            serde_json::to_string(&cambios)
+                .map_err(|e| ErrorSync::Api(400, format!("cuerpo inválido: {e}")))
+        }
+        // Los endpoints /start y /ready no leen el cuerpo; se envía `{}` para
+        // no filtrar el payload interno de la cola a la API.
+        _ => Ok("{}".to_string()),
+    }
+}
+
+/// Método HTTP del endpoint real de cada operación (Critical 2 / Important 7).
+pub fn metodo_para(tipo: &str) -> &'static str {
+    match tipo {
+        "cambio_menu" => "PATCH",
+        _ => "POST",
+    }
+}
+
+/// Clasifica un `200` según el tipo: sólo la creación de pedidos usa `200`
+/// para señalar idempotencia; en cambios de estado y de menú es éxito normal
+/// (Minor 11).
+pub fn clasificar_ok(tipo: &str, cuerpo: String) -> RespuestaApi {
+    if tipo == "pedido_mostrador" {
+        RespuestaApi::Duplicado(cuerpo)
+    } else {
+        RespuestaApi::Creado(cuerpo)
+    }
 }
 
 /// Detecta un 409 de menú y prepara el aviso para la interfaz (T037, FR-012).
@@ -412,9 +551,18 @@ impl ClienteRender {
                 };
                 Ok(format!("/api/{area}/orders/{pedido}/{sufijo}"))
             }
-            // Los cambios de menú usan el endpoint del administrador; T037
-            // añadirá el detalle de conflicto por platillo.
-            _ => Ok("/api/admin/menu".to_string()),
+            // Endpoint REAL del administrador (Important 7): antes se enviaba
+            // a `/api/admin/menu`, que no existe en `backend/src/app.ts`.
+            "cambio_menu" => {
+                let datos: Value = serde_json::from_str(payload)
+                    .map_err(|e| ErrorSync::Api(400, format!("cuerpo inválido: {e}")))?;
+                let id = datos
+                    .get("platilloId")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| ErrorSync::Api(400, "falta platilloId".to_string()))?;
+                Ok(format!("/api/admin/menu-day/{id}"))
+            }
+            _ => Err(ErrorSync::Cola(ErrorCola::TipoInvalido(tipo.to_string()))),
         }
     }
 }
@@ -427,18 +575,27 @@ impl ClienteApi for ClienteRender {
         payload: &str,
     ) -> Result<RespuestaApi, ErrorSync> {
         let ruta = self.ruta_para(tipo, payload)?;
+        let cuerpo = cuerpo_para(tipo, payload)?;
         let url = format!(
             "{}/{}",
             self.base_url.trim_end_matches('/'),
             ruta.trim_start_matches('/')
         );
+        // El idempotency-key viaja en todas las operaciones, pero el backend
+        // sólo lo persiste en la CREACIÓN de pedidos; en /start, /ready y en el
+        // PATCH de menú no hay registro de clave (ver contrato).
         let respuesta = self
             .http
-            .post(url)
+            .request(
+                metodo_para(tipo).parse().map_err(|e| {
+                    ErrorSync::Api(400, format!("método HTTP inválido: {e}"))
+                })?,
+                url,
+            )
             .header("X-Idempotency-Key", clave_idempotencia)
             .header("Authorization", format!("Bearer {}", self.token))
             .header("Content-Type", "application/json")
-            .body(payload.to_string())
+            .body(cuerpo)
             .send()
             .await
             .map_err(|e| ErrorSync::Red(e.to_string()))?;
@@ -451,7 +608,7 @@ impl ClienteApi for ClienteRender {
 
         match estado {
             StatusCode::CREATED => Ok(RespuestaApi::Creado(cuerpo)),
-            StatusCode::OK => Ok(RespuestaApi::Duplicado(cuerpo)),
+            StatusCode::OK => Ok(clasificar_ok(tipo, cuerpo)),
             StatusCode::CONFLICT => Ok(RespuestaApi::Conflicto(cuerpo)),
             _ => Err(ErrorSync::Api(estado.as_u16(), cuerpo)),
         }

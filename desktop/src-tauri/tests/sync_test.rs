@@ -136,6 +136,7 @@ async fn reintenta_y_marca_sincronizado_con_la_misma_clave() {
         duplicados: 0,
         conflictos: 0,
         fallidas: 0,
+        desacuerdos_precio: 0,
     });
 }
 
@@ -329,8 +330,98 @@ fn mapea_las_rutas_del_contrato() {
     );
     assert_eq!(
         cliente
-            .ruta_para("cambio_menu", r#"{"platilloId":3}"#)
+            .ruta_para("cambio_menu", r#"{"platilloId":3,"cambios":{"precio":45}}"#)
             .unwrap(),
-        "/api/admin/menu"
+        "/api/admin/menu-day/3"
     );
+}
+
+/// El payload exacto que guarda `cola.ts`, convertido al contrato de la API.
+#[test]
+fn traduce_el_payload_de_la_cola_al_contrato_real() {
+    let cola = r#"{
+        "folioLocal":"MOS-20261123-AB12",
+        "origen":"mostrador",
+        "estado":"en_cola",
+        "items":[
+            {"menuDiaId":12,"cantidad":2,"nombre":"Café","precioCentavos":3500},
+            {"menuDiaId":7,"cantidad":1,"nombre":"Pan","precioCentavos":1200}
+        ],
+        "totalCentavos":8200,
+        "montoRecibidoCentavos":10000,
+        "clienteNombre":null,
+        "registradoEn":"2026-11-23T10:00:00Z"
+    }"#;
+
+    let cuerpo = desktop::sync::cuerpo_counter_order(cola).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&cuerpo).unwrap();
+    assert_eq!(json["montoRecibido"], "100.00");
+    assert!(json.get("clienteNombre").is_none(), "null se omite, no se envía");
+    assert_eq!(json["items"].as_array().unwrap().len(), 2);
+    assert_eq!(json["items"][0], serde_json::json!({"menuDiaId":12,"cantidad":2}));
+    assert_eq!(json["items"][1], serde_json::json!({"menuDiaId":7,"cantidad":1}));
+    assert!(
+        json.get("totalCentavos").is_none() && json.get("montoRecibidoCentavos").is_none(),
+        "los campos internos de la cola no se filtran a la API"
+    );
+}
+
+#[test]
+fn conserva_el_nombre_del_cliente_cuando_existe() {
+    let cola = r#"{
+        "items":[{"menuDiaId":1,"cantidad":1}],
+        "montoRecibidoCentavos":5050,
+        "clienteNombre":"  Ana  "
+    }"#;
+    let json: serde_json::Value =
+        serde_json::from_str(&desktop::sync::cuerpo_counter_order(cola).unwrap()).unwrap();
+    assert_eq!(json["montoRecibido"], "50.50");
+    assert_eq!(json["clienteNombre"], "Ana");
+}
+
+#[test]
+fn un_200_solo_es_duplicado_en_la_creacion_de_pedidos() {
+    assert_eq!(
+        desktop::sync::clasificar_ok("pedido_mostrador", " MOS-1 ".to_string()),
+        RespuestaApi::Duplicado(" MOS-1 ".to_string())
+    );
+    assert_eq!(
+        desktop::sync::clasificar_ok("cambio_estado", "ok".to_string()),
+        RespuestaApi::Creado("ok".to_string())
+    );
+    assert_eq!(
+        desktop::sync::clasificar_ok("cambio_menu", "ok".to_string()),
+        RespuestaApi::Creado("ok".to_string())
+    );
+    assert_eq!(desktop::sync::metodo_para("cambio_menu"), "PATCH");
+    assert_eq!(desktop::sync::metodo_para("pedido_mostrador"), "POST");
+}
+
+#[tokio::test]
+async fn un_400_por_precio_cambiado_se_reporta_y_no_se_cuenta_como_fallo_opaco() {
+    let cliente = ClientePorPasos {
+        pasos: vec![Err(ErrorSync::Api(
+            400,
+            "Datos inválidos — montoRecibido: El monto recibido es menor que el total del pedido"
+                .to_string(),
+        ))],
+        llamadas: Arc::new(Mutex::new(0)),
+    };
+    let (cola, resumen) = ejecutar(cliente).await;
+    assert_eq!(
+        cola.lock().unwrap().todas().unwrap()[0].estado,
+        EstadoCola::EnCola,
+        "sigue en la cola para que el cajero lo revise"
+    );
+    assert_eq!(resumen.desacuerdos_precio, 1);
+    assert_eq!(resumen.fallidas, 0);
+    assert!(!desktop::sync::en_linea(&resumen), "no se anuncia 'todo al día'");
+    assert!(desktop::sync::es_desacuerdo_precio(
+        "pedido_mostrador",
+        "El monto recibido es menor que el total del pedido"
+    ));
+    assert!(!desktop::sync::es_desacuerdo_precio(
+        "cambio_menu",
+        "El monto recibido es menor que el total del pedido"
+    ));
 }
