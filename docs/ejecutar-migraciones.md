@@ -7,6 +7,28 @@ Scripts SQL para crear y sembrar la base de datos del **Sistema de Pedidos Antic
 - PostgreSQL 18 instalado y el servicio `postgresql-x64-18` corriendo.
 - Rol `cafe_admin` y base de datos `cafe_itsh` creados (ver abajo si aún no existen).
 
+## Prerrequisitos para el escritorio (Tauri)
+
+Además de los requisitos anteriores, para compilar y ejecutar la app de
+escritorio en Windows se necesita:
+
+- **Node.js LTS**: versión 24 LTS o la LTS vigente. Da soporte a los scripts de
+  `desktop/` (`npm run dev`, `npm run build`, `npm run tauri`). Comprueba la
+  instalación con `node --version`.
+- **Rust**: toolchain estable instalada con `rustup`, con `rustc` y `cargo`
+  disponibles en el PATH. Tauri 2 exige Rust 1.77.2 o superior. Comprueba las
+  versiones con `rustc --version` y `cargo --version`. En Windows hace falta
+  además la carga de trabajo de C++ de las Herramientas de compilación de
+  Visual Studio (enlazador del toolchain MSVC).
+- **WebView2**: el entorno de ejecución Microsoft Edge WebView2 (versión
+  Evergreen). Windows 11 lo incluye; en Windows 10 puede instalarse desde el
+  sitio de Microsoft. Tauri lo usa para mostrar la interfaz React. Para
+  confirmarlo, busca `Microsoft Edge WebView2 Runtime` en aplicaciones
+  instaladas.
+
+Estos prerrequisitos son independientes de PostgreSQL: el escritorio guarda su
+cola en un archivo SQLite local y solo necesita la API en Render al sincronizar.
+
 ## Conexión
 
 Los datos de acceso:
