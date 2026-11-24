@@ -58,6 +58,10 @@ name = "sync_retry"
 path = "tests/sync_retry.test.rs"
 
 [[test]]
+name = "sync_menu_conflict"
+path = "tests/sync_menu_conflict.test.rs"
+
+[[test]]
 name = "websocket_test"
 path = "tests/websocket_test.rs"
 

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::time::{sleep, Duration};
 
-use crate::queue::{ColaLocal, ErrorCola, OperacionCola, TIPOS_VALIDOS};
+use crate::queue::{ColaLocal, ConflictoMenu, ErrorCola, OperacionCola, TIPOS_VALIDOS};
 
 /// Configuración del retroceso exponencial entre reintentos.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,13 +184,13 @@ async fn sincronizar_una<C: ClienteApi>(
                 resumen.duplicados += 1;
                 return Ok(());
             }
-            Ok(RespuestaApi::Conflicto(_)) => {
-                guardar_conflicto(cola, id, resumen)?;
+            Ok(RespuestaApi::Conflicto(cuerpo)) => {
+                guardar_conflicto(cola, operacion, &cuerpo, resumen)?;
                 return Ok(());
             }
             // 409 también puede llegar como Err desde el transporte.
-            Err(ErrorSync::Api(409, _)) => {
-                guardar_conflicto(cola, id, resumen)?;
+            Err(ErrorSync::Api(409, cuerpo)) => {
+                guardar_conflicto(cola, operacion, &cuerpo, resumen)?;
                 return Ok(());
             }
             Err(error) if reintentable(&error) => {
@@ -222,13 +222,73 @@ fn guardar_sincronizado(cola: &Arc<Mutex<ColaLocal>>, id: &str) -> Result<(), Er
     Ok(())
 }
 
+/// Detecta un 409 de menú y prepara el aviso para la interfaz (T037, FR-012).
+///
+/// El endpoint `/api/admin/menu` responde `{"error": "..."}` sin el valor
+/// remoto, así que `valor_remoto` queda vacío: se anuncia la razón del
+/// servidor y se deja claro que NO se sobrescribió nada. Si en el futuro el
+/// 409 incluye `valorRemoto`, se muestra sin inventar datos.
+pub fn detectar_conflicto_menu(operacion: &OperacionCola, cuerpo: &str) -> Option<ConflictoMenu> {
+    if operacion.tipo != "cambio_menu" {
+        return None;
+    }
+    let datos: Value = serde_json::from_str(cuerpo).unwrap_or(Value::Null);
+    let razon = datos
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap_or(cuerpo.trim())
+        .trim()
+        .to_string();
+    if razon.is_empty() {
+        return None;
+    }
+
+    let local: Value = serde_json::from_str(&operacion.payload).unwrap_or(Value::Null);
+    let platillo = local
+        .get("nombre")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| {
+            local
+                .get("platilloId")
+                .map(|valor| format!("platillo #{}", valor))
+        })
+        .unwrap_or_else(|| "platillo del menú".to_string());
+
+    let valor_remoto = datos
+        .get("valorRemoto")
+        .or_else(|| datos.get("valor_remoto"))
+        .or_else(|| datos.get("remoteValue"))
+        .and_then(|valor| valor.as_str())
+        .map(str::to_string);
+
+    Some(ConflictoMenu {
+        operacion_id: operacion.id.clone(),
+        platillo,
+        mensaje: format!(
+            "Otra persona cambió el menú en la web: {razon}. No se sobrescribió tu cambio local."
+        ),
+        valor_remoto,
+        detectado_en: Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+    })
+}
+
 /// Reserva el estado `conflicto` para respuestas 409 de la API.
+/// El payload original se conserva: el conflicto nunca se resuelve sobrescribiendo.
 fn guardar_conflicto(
     cola: &Arc<Mutex<ColaLocal>>,
-    id: &str,
+    operacion: &OperacionCola,
+    cuerpo: &str,
     resumen: &mut ResumenSync,
 ) -> Result<(), ErrorSync> {
-    acceso_cola(cola)?.marcar_conflicto(id)?;
+    let aviso = detectar_conflicto_menu(operacion, cuerpo);
+    {
+        let guarda = acceso_cola(cola)?;
+        guarda.marcar_conflicto(&operacion.id)?;
+        if let Some(conflicto) = aviso {
+            guarda.guardar_conflicto_menu(&conflicto)?;
+        }
+    }
     resumen.conflictos += 1;
     Ok(())
 }

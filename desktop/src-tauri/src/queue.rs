@@ -60,6 +60,21 @@ pub struct OperacionCola {
     pub sincronizado_en: Option<String>,
 }
 
+/// Aviso de un cambio de menú que otra persona modificó desde la web (T037).
+/// Se guarda aparte de la operación: el payload local NUNCA se sobrescribe.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictoMenu {
+    pub operacion_id: String,
+    pub platillo: String,
+    pub mensaje: String,
+    /// El endpoint actual del administrador sólo devuelve `{"error": "..."}` en
+    /// el 409; cuando incluya el valor remoto se mostrará aquí. Hoy es `None`
+    /// y el diálogo lo explica en vez de inventar un dato.
+    pub valor_remoto: Option<String>,
+    pub detectado_en: String,
+}
+
 /// Errores de la cola local, siempre en español y sin detalles internos.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum ErrorCola {
@@ -170,7 +185,14 @@ impl ColaLocal {
                     sincronizado_en    TEXT
                  );
                  CREATE INDEX IF NOT EXISTS idx_cola_estado ON cola_local(estado);
-                 CREATE INDEX IF NOT EXISTS idx_cola_creado ON cola_local(creado_en);",
+                 CREATE INDEX IF NOT EXISTS idx_cola_creado ON cola_local(creado_en);
+                  CREATE TABLE IF NOT EXISTS conflicto_menu (
+                      operacion_id  TEXT PRIMARY KEY NOT NULL,
+                      platillo      TEXT NOT NULL,
+                      mensaje       TEXT NOT NULL,
+                      valor_remoto  TEXT,
+                      detectado_en  TEXT NOT NULL
+                  );",
             )
             .map_err(|e| ErrorCola::Migrar(e.to_string()))
     }
@@ -380,6 +402,68 @@ impl ColaLocal {
     /// Marca la operación en conflicto para mostrar la diferencia al usuario.
     pub fn marcar_conflicto(&self, id: &str) -> Result<(), ErrorCola> {
         self.cambiar_estado(id, "conflicto", None)
+    }
+
+    /// Guarda el aviso de conflicto sin tocar el payload de la operación.
+    pub fn guardar_conflicto_menu(
+        &self,
+        conflicto: &ConflictoMenu,
+    ) -> Result<(), ErrorCola> {
+        validar_hora(&conflicto.detectado_en)?;
+        self.conexion
+            .execute(
+                "INSERT INTO conflicto_menu
+                    (operacion_id, platillo, mensaje, valor_remoto, detectado_en)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(operacion_id) DO UPDATE SET
+                    platillo = excluded.platillo, mensaje = excluded.mensaje,
+                    valor_remoto = excluded.valor_remoto, detectado_en = excluded.detectado_en",
+                params![
+                    conflicto.operacion_id,
+                    conflicto.platillo,
+                    conflicto.mensaje,
+                    conflicto.valor_remoto,
+                    conflicto.detectado_en,
+                ],
+            )
+            .map(|_| ())
+            .map_err(|e| ErrorCola::Guardar(e.to_string()))
+    }
+
+    /// Conflictos pendientes de revisar en la interfaz.
+    pub fn consultar_conflictos_menu(&self) -> Result<Vec<ConflictoMenu>, ErrorCola> {
+        let mut sentencia = self
+            .conexion
+            .prepare(
+                "SELECT operacion_id, platillo, mensaje, valor_remoto, detectado_en
+                 FROM conflicto_menu ORDER BY detectado_en, operacion_id",
+            )
+            .map_err(|e| ErrorCola::Consultar(e.to_string()))?;
+        let filas = sentencia
+            .query_map([], |fila| {
+                Ok(ConflictoMenu {
+                    operacion_id: fila.get(0)?,
+                    platillo: fila.get(1)?,
+                    mensaje: fila.get(2)?,
+                    valor_remoto: fila.get(3)?,
+                    detectado_en: fila.get(4)?,
+                })
+            })
+            .map_err(|e| ErrorCola::Consultar(e.to_string()))?;
+        filas.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| ErrorCola::Consultar(e.to_string()))
+    }
+
+    /// El usuario ya leyó el aviso. La operación sigue en `conflicto`: el
+    /// conflicto no se resuelve borrando el dato ni sobrescribiéndolo.
+    pub fn descartar_conflicto_menu(&self, operacion_id: &str) -> Result<(), ErrorCola> {
+        self.conexion
+            .execute(
+                "DELETE FROM conflicto_menu WHERE operacion_id = ?1",
+                params![operacion_id],
+            )
+            .map(|_| ())
+            .map_err(|e| ErrorCola::Guardar(e.to_string()))
     }
 
     /// Cuenta las operaciones en un estado dado.

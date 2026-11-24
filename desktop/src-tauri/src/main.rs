@@ -167,6 +167,27 @@ fn difundir_cambio_estado(
     Ok(())
 }
 
+/// Avisos de menú en conflicto para el diálogo de la interfaz. Nunca incluye
+/// el payload local completo: sólo lo necesario para explicar el desacuerdo.
+#[tauri::command]
+fn consultar_conflictos_menu(
+    estado: State<'_, EstadoApp>,
+) -> Result<Vec<desktop::queue::ConflictoMenu>, String> {
+    let cola = estado.cola.lock().map_err(|e| e.to_string())?;
+    cola.consultar_conflictos_menu().map_err(|e| e.to_string())
+}
+
+/// El usuario reconoció el aviso; no modifica la operación en conflicto.
+#[tauri::command]
+fn descartar_conflicto_menu(
+    estado: State<'_, EstadoApp>,
+    operacion_id: String,
+) -> Result<(), String> {
+    let cola = estado.cola.lock().map_err(|e| e.to_string())?;
+    cola.descartar_conflicto_menu(&operacion_id)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn sincronizar(estado: State<'_, EstadoApp>) -> Result<ResumenSync, String> {
     let token = sesion_autorizada(&estado)?.token;
@@ -240,6 +261,8 @@ fn main() {
             estado_websocket,
             configuracion_websocket,
             difundir_cambio_estado,
+            consultar_conflictos_menu,
+            descartar_conflicto_menu,
             sincronizar
         ])
         .run(tauri::generate_context!())
