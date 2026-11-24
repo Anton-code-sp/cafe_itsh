@@ -56,3 +56,11 @@ path = "tests/sync_test.rs"
 [[test]]
 name = "websocket_test"
 path = "tests/websocket_test.rs"
+
+[[test]]
+name = "websocket_events"
+path = "tests/websocket_events.test.rs"
+
+[[test]]
+name = "concurrent_clients"
+path = "tests/concurrent_clients.test.rs"
