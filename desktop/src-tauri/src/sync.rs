@@ -4,6 +4,7 @@
 //! reintentos. Así, si la caída ocurre después de que la API guardó el pedido,
 //! el reintento devuelve el pedido existente en vez de crear otro.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::Utc;
@@ -64,6 +65,43 @@ pub enum ErrorSync {
     Cola(#[from] ErrorCola),
     #[error("la configuración de la API está incompleta: {0}")]
     Configuracion(String),
+    #[error("ya hay una sincronización en curso; se reintentará al terminar")]
+    EnCurso,
+}
+
+/// Cerrojo global de la pasada de sincronización (revisión US3, Critical).
+///
+/// `sincronizar_cola` devuelve a `en_cola` las operaciones que encontró
+/// `enviando`. Sin este cerrojo, dos comandos Tauri concurrentes podrían
+/// reenviar la misma operación: un `cambio_estado` duplicado recibiría un 409 y
+/// quedaría en `conflicto` sin salida. `compare_exchange` garantiza que sólo
+/// una pasada esté activa; el guarda libera el cerrojo incluso con `?`.
+#[derive(Debug, Default)]
+pub struct CerrojoSincronizacion(AtomicBool);
+
+/// Guarda de una pasada. Se libera al salir del ámbito, incluidas las salidas
+/// anticipadas por error.
+#[derive(Debug)]
+pub struct GuardaSincronizacion<'a>(&'a AtomicBool);
+
+impl Drop for GuardaSincronizacion<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+impl CerrojoSincronizacion {
+    pub fn nueva() -> Self {
+        Self(AtomicBool::new(false))
+    }
+
+    /// Devuelve `Err(EnCurso)` si ya hay otra pasada ejecutándose.
+    pub fn intentar(&self) -> Result<GuardaSincronizacion<'_>, ErrorSync> {
+        self.0
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .map(|_| GuardaSincronizacion(&self.0))
+            .map_err(|_| ErrorSync::EnCurso)
+    }
 }
 
 /// Transporte inyectable para probar reintentos sin internet.

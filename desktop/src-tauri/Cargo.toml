@@ -62,6 +62,10 @@ name = "sync_menu_conflict"
 path = "tests/sync_menu_conflict.test.rs"
 
 [[test]]
+name = "sync_lock"
+path = "tests/sync_lock.test.rs"
+
+[[test]]
 name = "websocket_test"
 path = "tests/websocket_test.rs"
 

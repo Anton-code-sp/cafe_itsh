@@ -7,7 +7,10 @@ use std::sync::{Arc, Mutex};
 use chrono::Utc;
 use desktop::queue::{ColaLocal, EstadoCola, OperacionCola};
 use desktop::session::{EstadoSesion, SesionLocal};
-use desktop::sync::{en_linea, sincronizar_cola, ClienteRender, ConfigReintento, ResumenSync};
+use desktop::sync::{
+    en_linea, sincronizar_cola, CerrojoSincronizacion, ClienteRender, ConfigReintento, ResumenSync,
+};
+
 use desktop::websocket::{self, CanalEventos};
 use tauri::{Manager, State};
 use uuid::Uuid;
@@ -17,6 +20,7 @@ struct EstadoApp {
     cola: Arc<Mutex<ColaLocal>>,
     eventos: CanalEventos,
     sesion: EstadoSesion,
+    cerrojo: CerrojoSincronizacion,
     token_local: String,
     puerto_ws: u16,
 }
@@ -190,6 +194,9 @@ fn descartar_conflicto_menu(
 
 #[tauri::command]
 async fn sincronizar(estado: State<'_, EstadoApp>) -> Result<ResumenSync, String> {
+    // Sólo una pasada activa: evita reenviar una operación `enviando` que otra
+    // pasada ya está procesando (un 409 duplicado la dejaría sin salida).
+    let _guarda = estado.cerrojo.intentar().map_err(|e| e.to_string())?;
     let token = sesion_autorizada(&estado)?.token;
     let url = env::var("API_URL")
         .map_err(|_| "Falta la URL de la API de Render en la configuración".to_string())?;
@@ -248,6 +255,7 @@ fn main() {
                 cola: Arc::new(Mutex::new(cola)),
                 eventos,
                 sesion: EstadoSesion::nueva(),
+                cerrojo: CerrojoSincronizacion::nueva(),
                 token_local,
                 puerto_ws,
             });
