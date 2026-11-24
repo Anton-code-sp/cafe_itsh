@@ -5,8 +5,9 @@ use std::net::IpAddr;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use desktop::websocket::{
-    accion_para, elegir_ip_lan, token_de_cabeceras, verificar_token, AccionEvento, CanalEventos,
-    ErrorWebSocket, EventoWebSocket, TipoEvento, CABECERA_TOKEN,
+    accion_para, direccion_lan_con_host, elegir_ip_lan, es_adaptador_virtual, token_de_cabeceras,
+    verificar_token, AccionEvento, CanalEventos, ErrorWebSocket, EventoWebSocket, TipoEvento,
+    CABECERA_TOKEN,
 };
 use tokio::sync::broadcast::error::RecvError;
 use tower::ServiceExt;
@@ -227,6 +228,47 @@ fn elige_una_ip_privada_de_forma_determinista() {
         None,
         "un adaptador virtual no expone el servidor a la cafetería"
     );
+
+    // Important 5: WSL/Hyper-V/Docker tienen IPs privadas pero no son la LAN.
+    let adaptadores = [
+        ("vEthernet (WSL)", "10.9.0.1".parse::<IpAddr>().unwrap()),
+        ("vEthernet (Default Switch)", "172.17.0.1".parse().unwrap()),
+        ("Docker Desktop", "10.9.0.2".parse().unwrap()),
+        ("Hyper-V Virtual Switch", "192.168.100.1".parse().unwrap()),
+    ];
+    assert_eq!(
+        elegir_ip_lan(adaptadores.iter().map(|(nombre, ip)| (*nombre, *ip))),
+        None,
+        "ningún adaptador virtual debe convertirse en el enlace del KDS"
+    );
+}
+
+#[test]
+fn descarta_adaptadores_virtuales_de_wsl_hyperv_y_docker() {
+    for nombre in [
+        "vEthernet (WSL)",
+        "vEthernet (Default Switch)",
+        "Hyper-V Virtual Ethernet Adapter",
+        "DockerNAT",
+        "VirtualBox Host-Only Network",
+        "VMware Virtual Ethernet Adapter",
+        "Adaptador VPN",
+    ] {
+        assert!(es_adaptador_virtual(nombre), "{nombre} es virtual");
+    }
+    for nombre in ["Ethernet", "Wi-Fi", "Conexión local"] {
+        assert!(!es_adaptador_virtual(nombre), "{nombre} es físico");
+    }
+}
+
+#[test]
+fn ws_host_explicito_se_valida_y_se_devuelve_en_la_direccion() {
+    let direccion = direccion_lan_con_host(3030, Some(" 192.168.1.50 ")).unwrap();
+    assert_eq!(direccion.ip().to_string(), "192.168.1.50");
+    assert_eq!(direccion.port(), 3030);
+    assert!(direccion_lan_con_host(3030, Some("8.8.8.8")).is_err());
+    assert!(direccion_lan_con_host(3030, Some("127.0.0.1")).is_err());
+    assert!(direccion_lan_con_host(3030, Some("no-es-una-ip")).is_err());
 }
 
 #[test]

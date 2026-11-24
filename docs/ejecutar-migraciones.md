@@ -29,6 +29,28 @@ escritorio en Windows se necesita:
 Estos prerrequisitos son independientes de PostgreSQL: el escritorio guarda su
 cola en un archivo SQLite local y solo necesita la API en Render al sincronizar.
 
+### Configuración persistida del MSI
+
+El instalador no hereda `API_URL` ni `WS_TOKEN` de la terminal. En el primer
+arranque la app crea `%APPDATA%\com.cafeteriaitsh.escritorio\config.json` con
+los valores del entorno (o vacíos) y desde entonces lee ese archivo:
+
+```json
+{
+  "apiUrl": "<URL_DE_LA_API_EN_RENDER>",
+  "wsToken": "<SECRETO_COMPARTIDO_LARGO_SIN_ESPACIOS>",
+  "wsPuerto": 3030,
+  "wsHost": "192.168.1.50"
+}
+```
+
+`apiUrl` es obligatoria y `wsToken` habilita el WebSocket del KDS; si faltan,
+la interfaz muestra un aviso de setup con la ruta exacta a editar. `wsHost` es
+opcional y fija la IP LAN cuando la detección automática elige una interfaz
+virtual (`vEthernet (WSL)`, Hyper-V, Docker). No guardes secretos reales en el
+repositorio: este archivo vive fuera de él. Detalles en
+`specs/009-escritorio-tauri-offline/quickstart.md`.
+
 ## Conexión
 
 Los datos de acceso:

@@ -107,6 +107,25 @@ export function esEscritorio(): boolean {
   return tauri() !== null;
 }
 
+export interface EstadoConfiguracion {
+  listo: boolean;
+  faltan: string[];
+  apiUrl: string | null;
+  ruta: string;
+  mensaje: string;
+}
+
+/** Estado del archivo `app_data_dir/config.json`; nunca contiene el wsToken. */
+export async function estadoConfiguracion(): Promise<EstadoConfiguracion | null> {
+  const puente = tauri();
+  if (!puente) return null;
+  try {
+    return await puente.invoke<EstadoConfiguracion>("estado_configuracion");
+  } catch {
+    return null;
+  }
+}
+
 let baseApi: Promise<string> | null = null;
 
 /**

@@ -93,6 +93,7 @@ async fn un_fallo_y_la_reanudacion_usan_la_misma_clave_sin_duplicar() {
         duplicados: 0,
         conflictos: 0,
         fallidas: 1,
+        desacuerdos_precio: 0,
     });
     assert_eq!(
         cola.lock().unwrap().todas().unwrap()[0].estado,

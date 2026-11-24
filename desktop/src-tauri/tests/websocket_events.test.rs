@@ -101,6 +101,7 @@ async fn terminar_una_pasada_emite_cola_sincronizada_con_el_resumen() {
         duplicados: 1,
         conflictos: 0,
         fallidas: 0,
+        desacuerdos_precio: 0,
     };
 
     assert_eq!(emitir_cola_sincronizada(&canal, &resumen).unwrap(), 1);

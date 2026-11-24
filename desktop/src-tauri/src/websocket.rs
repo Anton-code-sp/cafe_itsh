@@ -222,12 +222,30 @@ pub fn es_ip_lan(ip: IpAddr) -> bool {
     }
 }
 
-/// Nombres de adaptadores que no son la red física de la cafetería.
-fn es_adaptador_virtual(nombre: &str) -> bool {
+/// Nombres de adaptadores que no son la red física de la cafetería (Important 5).
+/// En Windows, `vEthernet (WSL)`, `vEthernet (Default Switch)`, Hyper-V y Docker
+/// crean IPs privadas alcanzables sólo desde el host: enlazarlas dejaría el KDS
+/// invisible para las demás pantallas de la LAN.
+pub fn es_adaptador_virtual(nombre: &str) -> bool {
     let nombre = nombre.to_ascii_lowercase();
-    ["vpn", "tap", "tun", "wg", "virtual", "hyper-v"]
-        .iter()
-        .any(|fragmento| nombre.contains(fragmento))
+    [
+        "vpn",
+        "tap",
+        "tun",
+        "wg",
+        "virtual",
+        "hyper-v",
+        "vethernet",
+        "wsl",
+        "docker",
+        "vswitch",
+        "default switch",
+        "vmware",
+        "virtualbox",
+        "loopback",
+    ]
+    .iter()
+    .any(|fragmento| nombre.contains(fragmento))
 }
 
 /// Elige de forma determinista una IP privada entre las interfaces dadas.
@@ -246,6 +264,27 @@ pub fn elegir_ip_lan<'a>(interfaces: impl IntoIterator<Item = (&'a str, IpAddr)>
 
 /// Dirección de enlace del servidor: nunca `0.0.0.0` ni loopback.
 pub fn direccion_lan(puerto: u16) -> Result<SocketAddr, ErrorWebSocket> {
+    direccion_lan_con_host(puerto, None)
+}
+
+/// Igual que `direccion_lan`, pero con `WS_HOST` explícito (Important 5).
+/// El host debe ser una IP privada: se rechazan nombres públicos y `0.0.0.0`
+/// para no exponer el token compartido fuera de la cafetería.
+pub fn direccion_lan_con_host(
+    puerto: u16,
+    host: Option<&str>,
+) -> Result<SocketAddr, ErrorWebSocket> {
+    if let Some(host) = host.map(str::trim).filter(|valor| !valor.is_empty()) {
+        let ip: IpAddr = host
+            .parse()
+            .map_err(|_| ErrorWebSocket::Enlazar(format!("WS_HOST inválido: {host}")))?;
+        if ip.is_loopback() || !es_ip_lan(ip) {
+            return Err(ErrorWebSocket::Enlazar(format!(
+                "WS_HOST debe ser una IP privada de la LAN: {host}"
+            )));
+        }
+        return Ok(SocketAddr::new(ip, puerto));
+    }
     let interfaces = if_addrs::get_if_addrs()
         .map_err(|e| ErrorWebSocket::Enlazar(format!("no se pudieron listar las interfaces: {e}")))?;
     let ip = elegir_ip_lan(interfaces.iter().map(|interfaz| (interfaz.name.as_str(), interfaz.ip())))
@@ -368,12 +407,25 @@ pub async fn iniciar_servidor(
     token: String,
     puerto: u16,
 ) -> Result<(), ErrorWebSocket> {
+    if !token_suficiente(&token) {
+        return Err(ErrorWebSocket::TokenDebil);
+    }
+    let direccion = direccion_lan(puerto)?;
+    iniciar_servidor_en(canal, token, direccion).await
+}
+
+/// Variante con la dirección ya resuelta: `main.rs` la calcula con `WS_HOST`
+/// y la expone en `estado_websocket` para que el usuario pueda comprobarla.
+pub async fn iniciar_servidor_en(
+    canal: CanalEventos,
+    token: String,
+    direccion: SocketAddr,
+) -> Result<(), ErrorWebSocket> {
     // El enlace no se abre si el token es trivial: mejor fallar que exponer
     // un WS local protegido por una clave adivinable (T047).
     if !token_suficiente(&token) {
         return Err(ErrorWebSocket::TokenDebil);
     }
-    let direccion = direccion_lan(puerto)?;
     let listener = tokio::net::TcpListener::bind(direccion)
         .await
         .map_err(|e| ErrorWebSocket::Enlazar(e.to_string()))?;

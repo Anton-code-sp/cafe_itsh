@@ -9,6 +9,44 @@
 - Una máquina anfitriona con la app de escritorio instalada y dos o tres clientes
   conectados a la misma red local.
 
+## Configuración del equipo con el MSI instalado
+
+Un MSI abierto desde el menú de Windows **no hereda** las variables de entorno
+de la terminal. La app lee su configuración de un archivo JSON que crea en el
+primer arranque, dentro de `app_data_dir` (en Windows,
+`%APPDATA%\com.cafeteriaitsh.escritorio\config.json`). Si el archivo no existe,
+se siembra con `API_URL`, `WS_TOKEN`, `WS_PUERTO` y `WS_HOST` del proceso: esto
+sólo cubre el desarrollo desde terminal.
+
+Edítalo con valores reales del entorno (nunca con credenciales en el repo):
+
+```json
+{
+  "apiUrl": "<URL_DE_LA_API_EN_RENDER>",
+  "wsToken": "<SECRETO_COMPARTIDO_LARGO_SIN_ESPACIOS>",
+  "wsPuerto": 3030,
+  "wsHost": "192.168.1.50"
+}
+```
+
+- `apiUrl` es obligatoria: sin ella la app muestra un aviso de setup con la ruta
+  del archivo y no intenta cobrar ni sincronizar.
+- `wsToken` habilita el KDS en vivo; si falta, la cocina sigue con el sondeo de
+  respaldo de 4 s y el aviso lo explica. Debe tener al menos 16 caracteres
+  ASCII sin espacios.
+- `wsHost` es opcional. Fija la IP privada de enlace cuando la detección
+  automática elige una interfaz inalcanzable (por ejemplo `vEthernet (WSL)`).
+  Si se omiten, se elige la menor IP privada de un adaptador físico.
+- El comando Tauri `estado_configuracion` expone `listo`, `faltan`, `ruta` y
+  `apiUrl`, pero **nunca** devuelve `wsToken`.
+
+**El KDS en vivo exige Tauri en cada pantalla.** La URL y el token del
+WebSocket local se entregan únicamente mediante el comando Tauri
+`configuracion_websocket`; un navegador corriendo en otra PC no puede obtenerlos
+y, por tanto, no recibe eventos en vivo (usa el sondeo de respaldo). No hay
+aprovisionamiento seguro de esas credenciales para navegadores: si se necesita,
+debe diseñarse con autenticación por pantalla antes de habilitarse.
+
 ## Comandos
 
 ```bash

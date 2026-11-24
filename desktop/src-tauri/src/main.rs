@@ -1,10 +1,11 @@
 //! Punto de entrada de la app de escritorio: ensambla la cola local, el
 //! servidor WebSocket de la LAN, la sincronización y la sesión del turno.
 
-use std::env;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
+use desktop::config::{self, ConfiguracionApp};
 use desktop::queue::{ColaLocal, EstadoCola, OperacionCola};
 use desktop::session::{EstadoSesion, SesionLocal};
 use desktop::sync::{
@@ -21,18 +22,12 @@ struct EstadoApp {
     eventos: CanalEventos,
     sesion: EstadoSesion,
     cerrojo: CerrojoSincronizacion,
-    token_local: String,
-    puerto_ws: u16,
-}
-
-/// Configuración que llega del entorno; nunca se escribe en el código.
-fn configurar() -> (String, u16) {
-    let token = env::var("WS_TOKEN").unwrap_or_default();
-    let puerto = env::var("WS_PUERTO")
-        .ok()
-        .and_then(|valor| valor.parse::<u16>().ok())
-        .unwrap_or(3030);
-    (token, puerto)
+    /// Configuración persistida en `app_data_dir/config.json`.
+    config: ConfiguracionApp,
+    /// Carpeta de datos, para mostrar la ruta editable en el mensaje de setup.
+    carpeta_datos: PathBuf,
+    /// Dirección efectiva en la que se enlazó (o se intentaría enlazar) el WS.
+    direccion_ws: Option<std::net::SocketAddr>,
 }
 
 fn ahora_iso() -> String {
@@ -42,15 +37,30 @@ fn ahora_iso() -> String {
 /// URL de la API central: la misma que usa la sincronización. Se entrega al
 /// frontend de Tauri para que las peticiones directas y la cola hablen con el
 /// mismo servidor. Nunca contiene secretos.
-fn url_api() -> Result<String, String> {
-    let url = env::var("API_URL")
-        .map_err(|_| "Falta la URL de la API de Render en la configuración".to_string())?;
-    Ok(url.trim_end_matches('/').to_string())
+fn url_api(estado: &EstadoApp) -> Result<String, String> {
+    if estado.config.api_url.is_empty() {
+        return Err(estado.config.mensaje_setup(&estado.carpeta_datos));
+    }
+    Ok(estado.config.api_url.clone())
 }
 
 #[tauri::command]
-fn configuracion_api() -> Result<serde_json::Value, String> {
-    Ok(serde_json::json!({ "url": url_api()? }))
+fn configuracion_api(estado: State<'_, EstadoApp>) -> Result<serde_json::Value, String> {
+    Ok(serde_json::json!({ "url": url_api(&estado)? }))
+}
+
+/// Estado de setup para el banner de la interfaz. Nunca devuelve el `wsToken`.
+#[tauri::command]
+fn estado_configuracion(estado: State<'_, EstadoApp>) -> serde_json::Value {
+    serde_json::json!({
+        "listo": estado.config.listo(),
+        "faltan": estado.config.faltantes(),
+        "apiUrl": if estado.config.api_url.is_empty() { serde_json::Value::Null } else {
+            serde_json::Value::String(estado.config.api_url.clone())
+        },
+        "ruta": config::ruta_config(&estado.carpeta_datos).to_string_lossy().to_string(),
+        "mensaje": estado.config.mensaje_setup(&estado.carpeta_datos),
+    })
 }
 
 #[tauri::command]
@@ -135,8 +145,12 @@ fn cerrar_sesion(estado: State<'_, EstadoApp>) -> Result<(), String> {
 #[tauri::command]
 fn estado_websocket(estado: State<'_, EstadoApp>) -> serde_json::Value {
     serde_json::json!({
-        "puerto": estado.puerto_ws,
-        "activo": !estado.token_local.is_empty(),
+        "puerto": estado.config.ws_puerto,
+        "activo": !estado.config.ws_token.is_empty(),
+        // La dirección enlazada se expone para diagnosticar enlaces a IP
+        // inalcanzables (Important 5). El token NUNCA se devuelve aquí.
+        "direccion": estado.direccion_ws.map(|d| d.to_string()),
+        "host": estado.config.ws_host,
     })
 }
 
@@ -147,13 +161,19 @@ fn estado_websocket(estado: State<'_, EstadoApp>) -> serde_json::Value {
 fn configuracion_websocket(
     estado: State<'_, EstadoApp>,
 ) -> Result<serde_json::Value, String> {
-    if estado.token_local.is_empty() {
-        return Err("Falta WS_TOKEN: el WebSocket local no está disponible".to_string());
+    if estado.config.ws_token.is_empty() {
+        return Err(format!(
+            "Falta wsToken: el KDS en vivo no está disponible. {}",
+            estado.config.mensaje_setup(&estado.carpeta_datos)
+        ));
     }
-    let url = websocket::url_local(estado.puerto_ws).map_err(|e| e.to_string())?;
+    let direccion = estado.direccion_ws.ok_or_else(|| {
+        "No se pudo determinar la dirección LAN del WebSocket local".to_string()
+    })?;
+    let url = format!("ws://{direccion}/ws");
     Ok(serde_json::json!({
         "url": url,
-        "token": estado.token_local,
+        "token": estado.config.ws_token,
         "protocolo": websocket::PROTOCOLO_TOKEN,
     }))
 }
@@ -222,7 +242,7 @@ async fn sincronizar(estado: State<'_, EstadoApp>) -> Result<ResumenSync, String
     // pasada ya está procesando (un 409 duplicado la dejaría sin salida).
     let _guarda = estado.cerrojo.intentar().map_err(|e| e.to_string())?;
     let token = sesion_autorizada(&estado)?.token;
-    let url = url_api()?;
+    let url = url_api(&estado)?;
     let cliente = ClienteRender::nuevo(url, token).map_err(|e| e.to_string())?;
 
     let resumen = sincronizar_cola(&estado.cola, &cliente, &ConfigReintento::default())
@@ -249,7 +269,23 @@ fn main() {
                 .path()
                 .app_data_dir()
                 .map_err(|e| format!("No se pudo obtener la carpeta de datos: {e}"))?;
-            let (token_local, puerto_ws) = configurar();
+            let configuracion = config::cargar(&carpeta)
+                .map_err(|e| format!("No se pudo cargar la configuración: {e}"))?;
+            let aviso_setup = configuracion.mensaje_setup(&carpeta);
+            if !aviso_setup.is_empty() {
+                eprintln!("{aviso_setup}");
+            }
+            let direccion_ws = match websocket::direccion_lan_con_host(
+                configuracion.ws_puerto,
+                configuracion.ws_host.as_deref(),
+            ) {
+                Ok(direccion) => Some(direccion),
+                Err(error) => {
+                    eprintln!("No se pudo resolver la dirección del WS local: {error}");
+                    None
+                }
+            };
+            let token_local = configuracion.ws_token.clone();
             let eventos = CanalEventos::nuevo();
             // La cola conoce el difusor: guardar un pedido o un cambio de
             // estado avisa a todas las pantallas de la LAN en el mismo acto.
@@ -260,14 +296,17 @@ fn main() {
             .map_err(|e| format!("No se pudo abrir la cola local: {e}"))?;
 
             if token_local.is_empty() {
-                eprintln!("Falta WS_TOKEN: el servidor de la LAN no se iniciará.");
-            } else {
+                eprintln!("Falta wsToken: el KDS en vivo no se iniciará (el sondeo sigue activo).");
+            } else if let Some(direccion) = direccion_ws {
                 let servidor_eventos = eventos.clone();
                 let servidor_token = token_local.clone();
                 tauri::async_runtime::spawn(async move {
-                    if let Err(error) =
-                        websocket::iniciar_servidor(servidor_eventos, servidor_token, puerto_ws)
-                            .await
+                    if let Err(error) = websocket::iniciar_servidor_en(
+                        servidor_eventos,
+                        servidor_token,
+                        direccion,
+                    )
+                    .await
                     {
                         eprintln!("El servidor de la LAN se detuvo: {error}");
                     }
@@ -279,8 +318,9 @@ fn main() {
                 eventos,
                 sesion: EstadoSesion::nueva(),
                 cerrojo: CerrojoSincronizacion::nueva(),
-                token_local,
-                puerto_ws,
+                config: configuracion,
+                carpeta_datos: carpeta.clone(),
+                direccion_ws,
             });
             Ok(())
         })
@@ -291,6 +331,7 @@ fn main() {
             sesion_actual,
             cerrar_sesion,
             configuracion_api,
+            estado_configuracion,
             estado_websocket,
             configuracion_websocket,
             difundir_cambio_estado,
