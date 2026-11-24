@@ -39,6 +39,20 @@ fn ahora_iso() -> String {
     Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
+/// URL de la API central: la misma que usa la sincronización. Se entrega al
+/// frontend de Tauri para que las peticiones directas y la cola hablen con el
+/// mismo servidor. Nunca contiene secretos.
+fn url_api() -> Result<String, String> {
+    let url = env::var("API_URL")
+        .map_err(|_| "Falta la URL de la API de Render en la configuración".to_string())?;
+    Ok(url.trim_end_matches('/').to_string())
+}
+
+#[tauri::command]
+fn configuracion_api() -> Result<serde_json::Value, String> {
+    Ok(serde_json::json!({ "url": url_api()? }))
+}
+
 #[tauri::command]
 fn encolar(
     estado: State<'_, EstadoApp>,
@@ -92,30 +106,28 @@ fn iniciar_sesion(
     Ok(sesion)
 }
 
-/// Obtiene el JWT de una sesión vigente; nunca se usa un token vencido.
+/// Obtiene el JWT de una sesión vigente; nunca se usa un token vencido ni un
+/// rol que no pertenezca al personal (US4, T044).
 fn sesion_autorizada(estado: &EstadoApp) -> Result<SesionLocal, String> {
-    let guarda = estado.sesion.0.lock().map_err(|e| e.to_string())?;
-    let sesion = guarda
-        .as_ref()
-        .ok_or_else(|| "Inicia sesión antes de sincronizar".to_string())?;
-    sesion
-        .token_autorizado(&ahora_iso())
-        .map_err(|e| e.to_string())?;
-    Ok(sesion.clone())
+    estado
+        .sesion
+        .sesion_actual(&ahora_iso())
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Inicia sesión antes de sincronizar".to_string())
 }
 
 #[tauri::command]
 fn sesion_actual(estado: State<'_, EstadoApp>) -> Result<Option<SesionLocal>, String> {
-    let guarda = estado.sesion.0.lock().map_err(|e| e.to_string())?;
-    match guarda.as_ref() {
-        None => Ok(None),
-        Some(sesion) => {
-            sesion
-                .token_autorizado(&ahora_iso())
-                .map_err(|e| e.to_string())?;
-            Ok(Some(sesion.clone()))
-        }
-    }
+    estado
+        .sesion
+        .sesion_actual(&ahora_iso())
+        .map_err(|e| e.to_string())
+}
+
+/// Cierra la sesión del turno cuando el usuario sale de la app (US4, T041).
+#[tauri::command]
+fn cerrar_sesion(estado: State<'_, EstadoApp>) -> Result<(), String> {
+    estado.sesion.cerrar().map_err(|e| e.to_string())
 }
 
 /// Estado del servidor local para que los clientes sepan dónde conectarse.
@@ -210,8 +222,7 @@ async fn sincronizar(estado: State<'_, EstadoApp>) -> Result<ResumenSync, String
     // pasada ya está procesando (un 409 duplicado la dejaría sin salida).
     let _guarda = estado.cerrojo.intentar().map_err(|e| e.to_string())?;
     let token = sesion_autorizada(&estado)?.token;
-    let url = env::var("API_URL")
-        .map_err(|_| "Falta la URL de la API de Render en la configuración".to_string())?;
+    let url = url_api()?;
     let cliente = ClienteRender::nuevo(url, token).map_err(|e| e.to_string())?;
 
     let resumen = sincronizar_cola(&estado.cola, &cliente, &ConfigReintento::default())
@@ -278,6 +289,8 @@ fn main() {
             consultar_cola,
             iniciar_sesion,
             sesion_actual,
+            cerrar_sesion,
+            configuracion_api,
             estado_websocket,
             configuracion_websocket,
             difundir_cambio_estado,

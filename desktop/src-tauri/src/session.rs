@@ -24,6 +24,10 @@ pub enum ErrorSesion {
     RolInvalido(String),
     #[error("el token de sesión está vacío")]
     TokenVacio,
+    #[error("inicia sesión antes de usar el escritorio")]
+    SinSesion,
+    #[error("el estado de la sesión no está disponible")]
+    EstadoBloqueado,
     #[error("la sesión venció; inicia sesión de nuevo")]
     Vencida,
     #[error("la hora {0} no tiene formato ISO")]
@@ -99,5 +103,39 @@ pub struct EstadoSesion(pub Mutex<Option<SesionLocal>>);
 impl EstadoSesion {
     pub fn nueva() -> Self {
         Self(Mutex::new(None))
+    }
+
+    /// Entrega el JWT guardado sólo si el rol es del personal y la sesión
+    /// sigue vigente. El token puede venir del login de la web o del
+    /// escritorio; en los dos casos se valida aquí antes de usarlo.
+    pub fn token_autorizado(&self, ahora: &str) -> Result<String, ErrorSesion> {
+        let guarda = self.0.lock().map_err(|_| ErrorSesion::EstadoBloqueado)?;
+        let sesion = guarda.as_ref().ok_or(ErrorSesion::SinSesion)?;
+        if !ROLES_VALIDOS.contains(&sesion.rol.as_str()) {
+            return Err(ErrorSesion::RolInvalido(sesion.rol.clone()));
+        }
+        Ok(sesion.token_autorizado(ahora)?.to_string())
+    }
+
+    /// Cierra la sesión: el JWT deja de autorizar la sincronización.
+    pub fn cerrar(&self) -> Result<(), ErrorSesion> {
+        let mut guarda = self.0.lock().map_err(|_| ErrorSesion::EstadoBloqueado)?;
+        *guarda = None;
+        Ok(())
+    }
+
+    /// Sesión vigente para la interfaz; devuelve `None` si aún no se inició.
+    pub fn sesion_actual(&self, ahora: &str) -> Result<Option<SesionLocal>, ErrorSesion> {
+        let guarda = self.0.lock().map_err(|_| ErrorSesion::EstadoBloqueado)?;
+        match guarda.as_ref() {
+            None => Ok(None),
+            Some(sesion) => {
+                if !ROLES_VALIDOS.contains(&sesion.rol.as_str()) {
+                    return Err(ErrorSesion::RolInvalido(sesion.rol.clone()));
+                }
+                sesion.token_autorizado(ahora)?;
+                Ok(Some(sesion.clone()))
+            }
+        }
     }
 }
