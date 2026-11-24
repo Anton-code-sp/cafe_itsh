@@ -27,8 +27,41 @@ sprint es un subconjunto trazable de ella (historias, FRs y criterios).
 | 3 | 5–6 (2026-11-10 → 11-23) | `specs/004-advance-orders-payment/` | US2 | Flujo alumno: menú → pedido → pago anticipado |
 | 4 | 7–8 (2026-11-24 → 12-07) | `specs/005-counter-kitchen/` | US3 + US4 | Cajero captura mostrador; cocina procesa en pantalla |
 | 5 | 9–10 (2026-12-08 → 12-21) | `specs/006-order-tracking-notifications/` | US5 + pulido | Notificación de pedido listo + demo completa |
+| 7 | 11 (2026-11-23) | `specs/009-escritorio-tauri-offline/` | US1–US4 de 009 | Escritorio offline-first (pendiente de despliegue y demo) |
 
 > Las fechas son estimadas; se ajustan al calendario real del plantel.
+
+### Feature transversal — Base de diseño (`specs/007-ui-foundation/`)
+
+**Estado**: ✅ Implementado (2026-10-13) — 18/18 tareas; tokens de
+`.stitch/DESIGN.md` aplicados en `frontend/src/index.css` (paleta crema/espresso/
+verde institucional, escala tipográfica Plus Jakarta Sans + Inter, radios),
+componentes shadcn/ui en `frontend/src/components/ui/` (button, card, input,
+label, badge, dialog) + `StatusBadge` para los 6 estados de pedido, y todas las
+pantallas migradas del estilo ámbar/stone previo. Verificación: `tsc -b` +
+`vite build` + `eslint` en verde, cero clases `amber-`/`stone-`/`bg-red-`/`bg-green-`
+en el frontend. Sin tests unitarios (feature de presentación).
+
+### Feature transversal — Rediseño operativo de UI (`specs/008-ui-redesign/`)
+
+**Estado**: ✅ Completado (2026-10-14) — 24/24 tareas. Rediseño de las 4
+áreas: drawer + bottom bar en los 4 layouts (`RoleNavDrawer`/`BottomBar`),
+landing de administrador en `/admin` (4 tarjetas + resumen del menú), caja
+partida en 4 pantallas (Capturar con buscador/chips/stepper 44 px y barra
+flotante, Cobro en un solo paso con resultado éxito/error, Entregas, home
+con "Últimos pedidos"), KDS con sondeo a 4 s + indicador "act. hace X s" /
+"Sin conexión — reintentando…" y tarjeta rediseñada (folio, chip origen,
+cliente, hora registro/recolección, "¡Retrasado!", partidas ≥20 px, CTA
+48 px), y menú del cliente con búsqueda en vivo, chips de categoría
+derivados del catálogo, total flotante con `formatCents`, más aviso
+"¡Listo para recoger!" (borde `status-ready`) en mis pedidos, detalle y
+confirmación. Backend: endpoints `GET /api/counter/orders/ready`,
+`POST /api/counter/orders/:id/deliver` y `POST /api/counter/orders/:id/cancel`
+(FR-016/FR-021); `getKitchenQueue` ahora incluye cliente y hora de
+recolección. Verificación final: 192 tests backend + `tsc` + build en verde;
+frontend `eslint` + `tsc -b` + `vite build` en verde, 0 clases prohibidas.
+Fuente de diseño: `design/*.md` (puntos 4–5) con tokens de
+`.stitch/DESIGN.md`.
 
 ---
 
@@ -121,11 +154,23 @@ los estados de pedido.
 - Un pedido sin pago confirmado no pasa a `Pagado`.
 - El pedido registrado se envía a cocina en estado `Pagado`.
 
+**Estado**: ✅ Implementado (2026-10-12) — 29/29 tareas, 109 tests backend en
+verde, typecheck backend + build/lint frontend OK, quickstart verificado a
+nivel API (V1–V7: cotización, flujo completo con folio `PED-…` y pago
+`Pagado`, ventana de 10 min con rechazo 409, pago no confirmado se queda
+`Pendiente`, platillo no disponible 409, cancelaciones, permisos 401/403/404
+y validaciones 400). Demo en navegador pendiente.
+
 ---
 
 ## Sprint 4 — Mostrador (cajero) y cocina
 
 **Feature**: `specs/005-counter-kitchen/`
+
+> **Base de diseño aplicada antes de iniciar** (2026-10-13): la feature
+> transversal `specs/007-ui-foundation/` unificó tokens y componentes shadcn/ui
+> en todo el frontend; las pantallas nuevas de este sprint deben usar
+> `frontend/src/components/ui/` y `StatusBadge` (ver sección arriba).
 
 **Objetivo**: operación interna: captura de mostrador y pantalla de cocina con
 todos los estados operativos.
@@ -147,6 +192,14 @@ todos los estados operativos.
 - Cocina ve ambos orígenes en una sola pantalla, ordenados por llegada.
 - Transiciones inválidas (saltos de estado, cambiar Entregado/Cancelado) se
   rechazan.
+
+**Estado**: ✅ Implementado (2026-10-13) — 30/30 tareas, 144 tests backend en
+verde, typecheck + build backend OK, lint + build frontend OK, quickstart
+verificado a nivel API (V1–V7: captura/cobro de mostrador con folio `MOS-…` y
+pago `efectivo`, deshacer → `Cancelado` y `409` al repetir, cola FIFO con
+anticipados + mostrador y alumno pendiente ausente, `start`/`ready` con `409`
+en transiciones inválidas, permisos `403` cruzados incluyendo alumno).
+CTA ≥ 44 px verificados en `/caja` y `/cocina`. Demo en navegador pendiente.
 
 ---
 
@@ -172,6 +225,49 @@ puntos de lealtad).
 - Flujo completo demostrable: menú → selección → pedido → pago → cocina →
   preparación → listo → notificación → recogida.
 - Pruebas de estados, pagos y permisos en verde (Vitest).
+
+**Estado**: ✅ Implementado (2026-10-14) — 28/28 tareas, 178 tests backend en
+verde, typecheck + build backend OK, lint + build frontend OK; quickstarts
+002-006 corridos de punta a punta y registrados en
+`docs/verificacion-final.md` (42/42 checks de API para 002-005 y V1-V7 del
+006: seguimiento en `/mis-pedidos`, notificación sandbox al llegar a `Listo`
+con fila enviada y log, reporte admin consistente vs SQL, cancelaciones
+`409` en estados protegidos, permisos `401`/`403`/`404`/`400`; registro con
+validación de dominio institucional — fix `36c8903`). CTA ≥ 44 px
+verificados. Demo en navegador pendiente.
+
+---
+
+## Sprint 7 — Escritorio offline-first para la cafetería
+
+**Feature**: `specs/009-escritorio-tauri-offline/`
+**Diseño**: `docs/superpowers/specs/2026-11-23-escritorio-tauri-offline-first-design.md`
+**Estado**: 🟡 Código implementado y verificado (T001–T044 y cierre T046–T050,
+2026-11-23); pendiente de despliegue (T045) y de demo con la patrocinadora.
+
+Objetivo: mostrador operativo sin internet, cocina en vivo por la red local y
+sincronización sin duplicados, con API en Render y base en Supabase.
+
+**Entra**: app Tauri para todo el personal, cola SQLite compartida, WebSocket
+local, clave de idempotencia, aviso de reconexión, conflicto de menú y despliegue.
+**No entra**: nuevas funciones de producto fuera de `docs/reglas.md` §27, app
+para clientes, Supabase Auth/Realtime.
+
+Criterios: `specs/009-escritorio-tauri-offline/spec.md` (SC-001 a SC-006).
+
+**Verificación**: 211 tests backend, 54 tests Rust, `cargo check --all-targets`
+y lint/build de backend, frontend y desktop en verde. Resultados del quickstart,
+escenarios pendientes de despliegue y el hallazgo del empaquetado MSI en
+`docs/verificacion-final.md`. Las plantillas de `backend/.env.example` no contienen
+secretos (T046) y el token del WS local se valida y se exige largo y sin espacios
+(T047).
+
+**Pendiente para cerrar el sprint**: T045 (despliegue de la API en Render y
+configuración de Supabase) requiere autorización y credenciales del propietario;
+por decisión del controlador queda fuera de este lote. Los cuatro escenarios de
+integración del quickstart se registran como pendientes de despliegue, no como
+fallos. También queda la demo en la máquina anfitriona con WebView2 y clientes
+en la LAN.
 
 ---
 

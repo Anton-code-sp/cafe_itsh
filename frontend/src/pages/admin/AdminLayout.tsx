@@ -1,34 +1,23 @@
-import { Link, Outlet } from "react-router-dom";
-import { useAuth } from "../../lib/auth-context";
+import { Outlet } from "react-router-dom";
+import { CalendarDays, ClipboardList, Home, Users, UtensilsCrossed } from "lucide-react";
+import { RoleNavDrawer, type NavItem } from "../../components/nav/RoleNavDrawer";
+import { SyncStatusBanner } from "../../components/SyncStatusBanner";
+
+const NAV_ITEMS: NavItem[] = [
+  { to: "/admin", label: "Inicio", icon: Home, end: true },
+  { to: "/admin/usuarios", label: "Usuarios", icon: Users },
+  { to: "/admin/platillos", label: "Platillos", icon: UtensilsCrossed },
+  { to: "/admin/menu-dia", label: "Menú del día", icon: CalendarDays },
+  { to: "/admin/reportes", label: "Reportes", icon: ClipboardList },
+];
 
 export function AdminLayout() {
-  const { user, logout } = useAuth();
-
   return (
-    <div className="min-h-screen">
-      <header className="flex h-14 items-center justify-between bg-amber-900 px-4 text-white">
-        <nav className="flex items-center gap-6">
-          <span className="font-bold">Cafetería ITSH · Admin</span>
-          <Link to="/admin" className="text-sm underline-offset-4 hover:underline">
-            Usuarios
-          </Link>
-          <Link to="/admin/platillos" className="text-sm underline-offset-4 hover:underline">
-            Platillos
-          </Link>
-          <Link to="/admin/menu-dia" className="text-sm underline-offset-4 hover:underline">
-            Menú del día
-          </Link>
-        </nav>
-        <div className="flex items-center gap-3 text-sm">
-          <span>{user?.nombre}</span>
-          <button onClick={logout} className="rounded bg-amber-700 px-3 py-1.5 hover:bg-amber-600">
-            Salir
-          </button>
-        </div>
-      </header>
-      <main className="mx-auto max-w-5xl p-6">
-        <Outlet />
-      </main>
-    </div>
+    <RoleNavDrawer title="Cafetería ITSH · Admin" items={NAV_ITEMS} contentClassName="max-w-5xl pb-8">
+      {/* Important 7: el productor de `cambio_menu` vive aquí, así que el
+          aviso de conflictos y de reconexión también debe estar en /admin. */}
+      <SyncStatusBanner />
+      <Outlet />
+    </RoleNavDrawer>
   );
 }

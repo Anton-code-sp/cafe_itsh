@@ -25,6 +25,26 @@ describe("envSchema", () => {
     expect(result.success).toBe(false);
   });
 
+  it("acepta la cadena de conexión PostgreSQL de Supabase (T046)", () => {
+    const resultado = envSchema.safeParse({
+      ...validEnv,
+      DATABASE_URL:
+        "postgresql://postgres.tu-ref:CLAVE_PLACEHOLDER@aws-0.tu-region.pooler.supabase.com:6543/postgres",
+    });
+    expect(resultado.success).toBe(true);
+  });
+
+  it("rechaza una URL de Supabase que no es de conexión PostgreSQL (T046)", () => {
+    const casos = [
+      "https://tu-ref.supabase.co",
+      "mysql://user:pass@localhost:3306/cafe",
+      "postgresql:/user:pass@localhost:5432/cafe",
+    ];
+    for (const DATABASE_URL of casos) {
+      expect(envSchema.safeParse({ ...validEnv, DATABASE_URL }).success).toBe(false);
+    }
+  });
+
   it("rechaza JWT_SECRET corto", () => {
     const result = envSchema.safeParse({ ...validEnv, JWT_SECRET: "corto" });
     expect(result.success).toBe(false);
@@ -33,7 +53,7 @@ describe("envSchema", () => {
   it("acepta variables de seed y dominios opcionales", () => {
     const result = envSchema.safeParse({
       ...validEnv,
-      SEED_ADMIN_PASSWORD: "PasswordDeEjemplo1",
+      SEED_ADMIN_PASSWORD: "password-de-ejemplo",
       ALLOWED_EMAIL_DOMAINS: "itsx.mx, its.edu.mx",
     });
     expect(result.success).toBe(true);
@@ -42,6 +62,23 @@ describe("envSchema", () => {
   it("rechaza SEED_ADMIN_PASSWORD corta", () => {
     const result = envSchema.safeParse({ ...validEnv, SEED_ADMIN_PASSWORD: "corto" });
     expect(result.success).toBe(false);
+  });
+
+  it("aplica defaults de CUTOFF_TIME y TZ", () => {
+    const result = envSchema.parse(validEnv);
+    expect(result.CUTOFF_TIME).toBe("13:00");
+    expect(result.TZ).toBe("America/Mexico_City");
+  });
+
+  it("acepta CUTOFF_TIME válida", () => {
+    const result = envSchema.safeParse({ ...validEnv, CUTOFF_TIME: "12:45" });
+    expect(result.success).toBe(true);
+  });
+
+  it("rechaza CUTOFF_TIME con formato inválido", () => {
+    expect(envSchema.safeParse({ ...validEnv, CUTOFF_TIME: "25:00" }).success).toBe(false);
+    expect(envSchema.safeParse({ ...validEnv, CUTOFF_TIME: "13" }).success).toBe(false);
+    expect(envSchema.safeParse({ ...validEnv, CUTOFF_TIME: "13:60" }).success).toBe(false);
   });
 });
 

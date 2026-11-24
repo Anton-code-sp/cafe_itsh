@@ -1,30 +1,55 @@
-import { Link } from "react-router-dom";
-import { useAuth } from "../../lib/auth-context";
+import { useEffect, useState } from "react";
+import { Outlet } from "react-router-dom";
+import { Banknote, Home, PackageCheck, ShoppingCart } from "lucide-react";
+import { RoleNavDrawer, type NavItem } from "../../components/nav/RoleNavDrawer";
+import { BottomBar, type BottomBarTab } from "../../components/nav/BottomBar";
+import { listReadyOrders } from "../../lib/api";
+import { CajaCartProvider } from "../../lib/caja-cart";
+import { SyncStatusBanner } from "../../components/SyncStatusBanner";
 
 export function CajaLayout() {
-  const { user, logout } = useAuth();
+  const [readyCount, setReadyCount] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      listReadyOrders()
+        .then(({ orders }) => {
+          if (!cancelled) setReadyCount(orders.length);
+        })
+        .catch(() => undefined);
+    };
+    load();
+    const timer = window.setInterval(load, 20_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const items: NavItem[] = [
+    { to: "/caja", label: "Inicio", icon: Home, end: true },
+    { to: "/caja/capturar", label: "Capturar pedido", icon: ShoppingCart },
+    { to: "/caja/cobro", label: "Cobro", icon: Banknote },
+    { to: "/caja/entregas", label: "Entregas", icon: PackageCheck, badge: readyCount },
+  ];
+
+  const tabs: BottomBarTab[] = [
+    { to: "/caja", label: "Caja", icon: ShoppingCart, end: true },
+    { to: "/caja/entregas", label: "Entregas", icon: PackageCheck, badge: readyCount },
+  ];
 
   return (
-    <div className="min-h-screen">
-      <header className="flex h-14 items-center justify-between bg-amber-900 px-4 text-white">
-        <span className="font-bold">Cafetería ITSH · Caja</span>
-        <div className="flex items-center gap-3 text-sm">
-          <span>{user?.nombre}</span>
-          <button onClick={logout} className="rounded bg-amber-700 px-3 py-1.5 hover:bg-amber-600">
-            Salir
-          </button>
-        </div>
-      </header>
-      <main className="mx-auto max-w-5xl p-6">
-        <div className="rounded-lg border border-dashed border-stone-300 p-8 text-center text-stone-500">
-          Pantalla de caja — disponible en el Sprint 4
-        </div>
-        <p className="mt-4 text-center text-sm">
-          <Link to="/menu" className="text-amber-800 underline">
-            Ver menú
-          </Link>
-        </p>
-      </main>
-    </div>
+    <CajaCartProvider>
+      <RoleNavDrawer
+        title="Cafetería ITSH · Caja"
+        items={items}
+        contentClassName="max-w-6xl pb-24"
+      >
+        <SyncStatusBanner />
+        <Outlet />
+      </RoleNavDrawer>
+      <BottomBar tabs={tabs} />
+    </CajaCartProvider>
   );
 }

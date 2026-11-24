@@ -1,0 +1,30 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Cafetería ITSH",
+  "version": "0.0.0",
+  "identifier": "com.cafeteriaitsh.escritorio",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5173"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "principal",
+        "title": "Cafetería ITSH — Escritorio",
+        "width": 1280,
+        "height": 800,
+        "center": true,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://asset.localhost https: ws: wss:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["msi"]
+  }
+}

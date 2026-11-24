@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permisos mínimos para la ventana principal y la base local",
+  "windows": ["principal"],
+  "permissions": [
+    "core:default",
+    "sql:default"
+  ]
+}

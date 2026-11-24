@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import type { ZodType } from "zod";
 
-type RequestPart = "body" | "query" | "params";
+type RequestPart = "body" | "query" | "params" | "headers";
 
 export function validate(part: RequestPart, schema: ZodType) {
   return (req: Request, res: Response, next: NextFunction) => {
@@ -23,6 +23,10 @@ export function validate(part: RequestPart, schema: ZodType) {
         enumerable: true,
         configurable: true,
       });
+    } else if (part === "headers") {
+      // Se combinan las cabeceras validadas sin borrar las demás (p. ej.
+      // Authorization), porque otros middlewares pueden seguir usándolas.
+      Object.assign(req.headers, result.data);
     } else {
       Object.assign(req, { [part]: result.data });
     }

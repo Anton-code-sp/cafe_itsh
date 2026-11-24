@@ -1,6 +1,12 @@
 import { useCallback, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { api, clearSession, getStoredUser, setSession } from "./api";
+import {
+  api,
+  clearSession,
+  getStoredUser,
+  registrarSesionEnEscritorio,
+  setSession,
+} from "./api";
 import type { SessionUser } from "./api";
 import { AuthContext } from "./auth-context";
 import { homePathForRol } from "./paths";
@@ -18,6 +24,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       method: "POST",
       body: { correo, password },
     });
+    // En escritorio se valida primero: un rol sin acceso no debe quedar
+    // guardado ni navegar a una ruta que no podrá abrir (fix round 1).
+    await registrarSesionEnEscritorio(result.token, result.user.rol);
     setSession(result.token, result.user);
     setUser(result.user);
     return result.user;

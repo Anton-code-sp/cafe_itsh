@@ -1,0 +1,78 @@
+[package]
+name = "desktop"
+version = "0.0.0"
+description = "Aplicación de escritorio offline-first para la cafetería"
+edition = "2021"
+rust-version = "1.77.2"
+# Los nombres de target se declaran a mano para conservar el archivo
+# `queue_offline.test.rs` que pide el plan (Cargo no acepta puntos en el nombre
+# derivado automáticamente del archivo).
+autotests = false
+
+# Tauri necesita este script para generar el contexto a partir de tauri.conf.json.
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-sql = { version = "2", features = ["sqlite"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+axum = { version = "0.8", features = ["ws"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# rusqlite con SQLite embebido permite probar la cola con una base en memoria;
+# tauri-plugin-sql no expone ese modo desde Rust sin abrir un recurso Tauri.
+rusqlite = { version = "0.32", features = ["bundled"] }
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+thiserror = "2"
+tower = { version = "0.5", features = ["util"] }
+if-addrs = "0.15.0"
+
+# El binario de Tauri no se prueba: cargo test ejecuta sólo la biblioteca,
+# donde vive la lógica de la cola, el WebSocket y la sincronización.
+[[bin]]
+name = "desktop"
+path = "src/main.rs"
+test = false
+
+[[test]]
+name = "queue_test"
+path = "tests/queue_test.rs"
+
+[[test]]
+name = "queue_offline"
+path = "tests/queue_offline.test.rs"
+
+[[test]]
+name = "session_test"
+path = "tests/session.test.rs"
+
+[[test]]
+name = "sync_test"
+path = "tests/sync_test.rs"
+
+[[test]]
+name = "sync_retry"
+path = "tests/sync_retry.test.rs"
+
+[[test]]
+name = "sync_menu_conflict"
+path = "tests/sync_menu_conflict.test.rs"
+
+[[test]]
+name = "sync_lock"
+path = "tests/sync_lock.test.rs"
+
+[[test]]
+name = "websocket_test"
+path = "tests/websocket_test.rs"
+
+[[test]]
+name = "websocket_events"
+path = "tests/websocket_events.test.rs"
+
+[[test]]
+name = "concurrent_clients"
+path = "tests/concurrent_clients.test.rs"
