@@ -20,11 +20,11 @@ independientes.
 
 **Purpose**: estructura del tercer proyecto y dependencias base.
 
-- [ ] T001 Crear `desktop/package.json` y `desktop/tsconfig.json` con Vite + React + Tauri 2
-- [ ] T002 Crear `desktop/src-tauri/Cargo.toml` con tauri, tauri-plugin-sql (SQLite), tokio, axum y serde
-- [ ] T003 [P] Crear `desktop/src-tauri/tauri.conf.json` con el protocolo local y la ventana de Windows
-- [ ] T004 [P] Documentar prerrequisitos (Rust, WebView2, Node LTS) en `docs/ejecutar-migraciones.md`
-- [ ] T005 [P] Agregar `.superpowers/` a `.gitignore`
+- [x] T001 Crear `desktop/package.json` y `desktop/tsconfig.json` con Vite + React + Tauri 2
+- [x] T002 Crear `desktop/src-tauri/Cargo.toml` con tauri, tauri-plugin-sql (SQLite), tokio, axum y serde
+- [x] T003 [P] Crear `desktop/src-tauri/tauri.conf.json` con el protocolo local y la ventana de Windows
+- [x] T004 [P] Documentar prerrequisitos (Rust, WebView2, Node LTS) en `docs/ejecutar-migraciones.md`
+- [x] T005 [P] Agregar `.superpowers/` a `.gitignore`
 
 ---
 
@@ -34,16 +34,16 @@ independientes.
 
 **⚠️ CRITICAL**: ninguna user story empieza antes de terminar esta fase.
 
-- [ ] T006 Crear migración `backend/migrations/00N_clave_idempotencia_pedido.sql` con columna única
-- [ ] T007 [P] Ampliar `backend/src/validations/orderSchemas.ts` con la cabecera de idempotencia
-- [ ] T008 [P] Crear `backend/src/services/idempotencyService.ts` con búsqueda y registro de claves
-- [ ] T009 Ampliar `backend/src/services/orderService.ts` para devolver el pedido existente si la clave ya está registrada
-- [ ] T010 Crear prueba `backend/src/services/idempotencyService.test.ts` de reintento sin duplicado
-- [ ] T011 Crear prueba `backend/src/services/orderService.idempotency.test.ts` de folio repetido
-- [ ] T012 [P] Crear `desktop/src-tauri/src/queue.rs` con el esquema SQLite de `ColaLocal` (data-model.md)
-- [ ] T013 [P] Crear `desktop/src-tauri/src/websocket.rs` con servidor axum solo LAN y token local
-- [ ] T014 [P] Crear `desktop/src-tauri/src/sync.rs` con envío de la cola a la API de Render
-- [ ] T015 Crear `desktop/src-tauri/src/main.rs` conectando queue, websocket y sync, con el token de 8 h → todo el día en la sesión local
+- [x] T006 Crear migración `backend/migrations/00N_clave_idempotencia_pedido.sql` con columna única
+- [x] T007 [P] Ampliar `backend/src/validations/orderSchemas.ts` con la cabecera de idempotencia
+- [x] T008 [P] Crear `backend/src/services/idempotencyService.ts` con búsqueda y registro de claves
+- [x] T009 Ampliar `backend/src/services/orderService.ts` para devolver el pedido existente si la clave ya está registrada
+- [x] T010 Crear prueba `backend/src/services/idempotencyService.test.ts` de reintento sin duplicado
+- [x] T011 Crear prueba `backend/src/services/orderService.idempotency.test.ts` de folio repetido
+- [x] T012 [P] Crear `desktop/src-tauri/src/queue.rs` con el esquema SQLite de `ColaLocal` (data-model.md)
+- [x] T013 [P] Crear `desktop/src-tauri/src/websocket.rs` con servidor axum solo LAN y token local
+- [x] T014 [P] Crear `desktop/src-tauri/src/sync.rs` con envío de la cola a la API de Render
+- [x] T015 Crear `desktop/src-tauri/src/main.rs` conectando queue, websocket y sync, con el token de 8 h → todo el día en la sesión local
 
 **Checkpoint**: contrato y cola listos; ya se puede empezar cualquier historia.
 
@@ -57,16 +57,16 @@ independientes.
 
 ### Tests for User Story 1
 
-- [ ] T016 [P] [US1] Crear `desktop/src-tauri/tests/queue_offline.test.rs` de guardado y lectura sin red
-- [ ] T017 [P] [US1] Crear `backend/src/routes/counterRoutes.idempotency.test.ts` de `X-Idempotency-Key` inválida y duplicada
+- [x] T016 [P] [US1] Crear `desktop/src-tauri/tests/queue_offline.test.rs` de guardado y lectura sin red
+- [x] T017 [P] [US1] Crear `backend/src/routes/counterRoutes.idempotency.test.ts` de `X-Idempotency-Key` inválida y duplicada
 
 ### Implementation for User Story 1
 
-- [ ] T018 [US1] Implementar `desktop/src/lib/cola.ts` para encolar pedido y cobro con UUID y folio local
-- [ ] T019 [US1] Ampliar `frontend/src/pages/caja/` con indicador "en cola" y folio local (T018)
-- [ ] T020 [US1] Crear `desktop/src/lib/menuCache.ts` con instantánea local de platillos, precios y disponibilidad
-- [ ] T021 [US1] Ampliar `frontend/src/lib/api.ts` con la cabecera `X-Idempotency-Key` en creación de pedidos
-- [ ] T022 [US1] Verificar que los botones de caja mantienen áreas táctiles ≥ 44 px en `frontend/src/pages/caja/`
+- [x] T018 [US1] Implementar `desktop/src/lib/cola.ts` para encolar pedido y cobro con UUID y folio local
+- [x] T019 [US1] Ampliar `frontend/src/pages/caja/` con indicador "en cola" y folio local (T018)
+- [x] T020 [US1] Crear `desktop/src/lib/menuCache.ts` con instantánea local de platillos, precios y disponibilidad
+- [x] T021 [US1] Ampliar `frontend/src/lib/api.ts` con la cabecera `X-Idempotency-Key` en creación de pedidos
+- [x] T022 [US1] Verificar que los botones de caja mantienen áreas táctiles ≥ 44 px en `frontend/src/pages/caja/`
 
 **Checkpoint**: US1 funciona de forma independiente.
 
@@ -80,17 +80,17 @@ independientes.
 
 ### Tests for User Story 2
 
-- [ ] T023 [P] [US2] Crear `desktop/src-tauri/tests/websocket_events.test.rs` de `pedido.creado` y `pedido.actualizado`
-- [ ] T024 [P] [US2] Crear `desktop/src-tauri/tests/concurrent_clients.test.rs` con dos y tres clientes
+- [x] T023 [P] [US2] Crear `desktop/src-tauri/tests/websocket_events.test.rs` de `pedido.creado` y `pedido.actualizado`
+- [x] T024 [P] [US2] Crear `desktop/src-tauri/tests/concurrent_clients.test.rs` con dos y tres clientes
 
 ### Implementation for User Story 2
 
-- [ ] T025 [US2] Emitir `pedido.creado` desde `desktop/src-tauri/src/queue.rs` al guardar un pedido
-- [ ] T026 [US2] Suscribir `frontend/src/pages/cocina/` a los eventos WebSocket y actualizar la cola sin recarga
-- [ ] T027 [US2] Replicar cambios de estado de cocina a la cola compartida en `desktop/src/lib/cola.ts`
-- [ ] T028 [US2] Emitir `pedido.actualizado` desde `desktop/src-tauri/src/websocket.rs` a todos los clientes
-- [ ] T029 [US2] Mostrar anticipados en caché con etiqueta "sin actualizar" en `frontend/src/pages/cocina/`
-- [ ] T030 [US2] Verificar que el KDS conserva el sondeo actual como respaldo cuando el WS no está disponible
+- [x] T025 [US2] Emitir `pedido.creado` desde `desktop/src-tauri/src/queue.rs` al guardar un pedido
+- [x] T026 [US2] Suscribir `frontend/src/pages/cocina/` a los eventos WebSocket y actualizar la cola sin recarga
+- [x] T027 [US2] Replicar cambios de estado de cocina a la cola compartida en `desktop/src/lib/cola.ts`
+- [x] T028 [US2] Emitir `pedido.actualizado` desde `desktop/src-tauri/src/websocket.rs` a todos los clientes
+- [x] T029 [US2] Mostrar anticipados en caché con etiqueta "sin actualizar" en `frontend/src/pages/cocina/`
+- [x] T030 [US2] Verificar que el KDS conserva el sondeo actual como respaldo cuando el WS no está disponible
 
 **Checkpoint**: US1 y US2 funcionan de forma independiente.
 
@@ -104,17 +104,20 @@ independientes.
 
 ### Tests for User Story 3
 
-- [ ] T031 [P] [US3] Crear `backend/src/services/syncService.test.ts` de reintento interrumpido sin duplicado
-- [ ] T032 [P] [US3] Crear `desktop/src-tauri/tests/sync_retry.test.rs` de fallo y reanudación de envío
+- [x] T031 [P] [US3] Crear `backend/src/services/syncService.test.ts` de reintento interrumpido sin duplicado
+  — sustituido por `desktop/src-tauri/tests/sync_retry.test.rs` y
+  `backend/src/services/orderService.idempotency.test.ts`; el archivo TS citado
+  no existe en el estado final.
+- [x] T032 [P] [US3] Crear `desktop/src-tauri/tests/sync_retry.test.rs` de fallo y reanudación de envío
 
 ### Implementation for User Story 3
 
-- [ ] T033 [US3] Implementar `desktop/src-tauri/src/sync.rs` con retroceso exponencial y estados `en_cola/enviando/sincronizado`
-- [ ] T034 [US3] Emitir `cola.sincronizada` y `conexion.cambiada` desde `desktop/src-tauri/src/websocket.rs`
-- [ ] T035 [US3] Crear `frontend/src/components/SyncStatusBanner.tsx` con aviso de reconexión y datos sincronizados
-- [ ] T036 [US3] Integrar el banner en `frontend/src/pages/caja/` y `frontend/src/pages/cocina/`
-- [ ] T037 [US3] Implementar detección de conflicto de menú y estado `conflicto` en `desktop/src-tauri/src/sync.rs`
-- [ ] T038 [US3] Crear `frontend/src/components/ConflictDialog.tsx` para avisar sin sobrescribir cambios ajenos
+- [x] T033 [US3] Implementar `desktop/src-tauri/src/sync.rs` con retroceso exponencial y estados `en_cola/enviando/sincronizado`
+- [x] T034 [US3] Emitir `cola.sincronizada` y `conexion.cambiada` desde `desktop/src-tauri/src/websocket.rs`
+- [x] T035 [US3] Crear `frontend/src/components/SyncStatusBanner.tsx` con aviso de reconexión y datos sincronizados
+- [x] T036 [US3] Integrar el banner en `frontend/src/pages/caja/` y `frontend/src/pages/cocina/`
+- [x] T037 [US3] Implementar detección de conflicto de menú y estado `conflicto` en `desktop/src-tauri/src/sync.rs`
+- [x] T038 [US3] Crear `frontend/src/components/ConflictDialog.tsx` para avisar sin sobrescribir cambios ajenos
 
 **Checkpoint**: US1, US2 y US3 funcionan de forma independiente.
 
@@ -128,15 +131,15 @@ independientes.
 
 ### Tests for User Story 4
 
-- [ ] T039 [P] [US4] Crear `desktop/src-tauri/tests/session.test.rs` de sesión vigente todo el turno
-- [ ] T040 [P] [US4] Crear `backend/src/middlewares/requireRole.test.ts` adicional para el cliente de escritorio
+- [x] T039 [P] [US4] Crear `desktop/src-tauri/tests/session.test.rs` de sesión vigente todo el turno
+- [x] T040 [P] [US4] Crear `backend/src/middlewares/requireRole.test.ts` adicional para el cliente de escritorio
 
 ### Implementation for User Story 4
 
-- [ ] T041 [US4] Adaptar `frontend/src/lib/api.ts` para usar la misma sesión JWT en web y escritorio
-- [ ] T042 [US4] Ajustar `frontend/src/App.tsx` para que las rutas `/admin`, `/caja` y `/cocina` funcionen en Tauri
-- [ ] T043 [US4] Mostrar mensaje claro sin errores internos en acciones que requieran conexión en `frontend/src/lib/api.ts`
-- [ ] T044 [US4] Verificar que el rol `usuario` no tiene acceso al escritorio en `backend/src/middlewares/requireRole.ts`
+- [x] T041 [US4] Adaptar `frontend/src/lib/api.ts` para usar la misma sesión JWT en web y escritorio
+- [x] T042 [US4] Ajustar `frontend/src/App.tsx` para que las rutas `/admin`, `/caja` y `/cocina` funcionen en Tauri
+- [x] T043 [US4] Mostrar mensaje claro sin errores internos en acciones que requieran conexión en `frontend/src/lib/api.ts`
+- [x] T044 [US4] Verificar que el rol `usuario` no tiene acceso al escritorio en `backend/src/middlewares/requireRole.ts`
 
 **Checkpoint**: las cuatro historias son independientes y funcionales.
 
@@ -147,11 +150,17 @@ independientes.
 **Purpose**: despliegue, seguridad, documentación y cierre del sprint.
 
 - [ ] T045 [P] Configurar `DATABASE_URL` de Supabase y desplegar la API en Render
-- [ ] T046 [P] Ajustar `backend/src/config/env.ts` para la nueva URL sin exponer secretos
-- [ ] T047 [P] Endurecer el WebSocket local: enlace solo a LAN y validación del token en `desktop/src-tauri/src/websocket.rs`
-- [ ] T048 Ejecutar `quickstart.md` de punta a punta y registrar resultados en `docs/verificacion-final.md`
-- [ ] T049 Actualizar `docs/sprints.md` con el estado de este sprint
-- [ ] T050 Actualizar `docs/reglas.md` §27 sólo si la aprobación de alcance lo exige
+  — **Pendiente**: fuera de alcance por decisión del controlador del sprint. No
+  se configuraron los entornos reales de Supabase/Render ni se desplegó; el
+  repositorio sólo contiene plantillas sin secretos. Los cuatro escenarios de
+  integración de `quickstart.md` siguen marcados como pendientes de despliegue.
+- [x] T046 [P] Ajustar `backend/src/config/env.ts` para la nueva URL sin exponer secretos
+- [x] T047 [P] Endurecer el WebSocket local: enlace solo a LAN y validación del token en `desktop/src-tauri/src/websocket.rs`
+- [x] T048 Ejecutar `quickstart.md` de punta a punta y registrar resultados en `docs/verificacion-final.md`
+- [x] T049 Actualizar `docs/sprints.md` con el estado de este sprint
+- [x] T050 Actualizar `docs/reglas.md` §27 sólo si la aprobación de alcance lo exige
+  — no se requirió; `docs/reglas.md` se deja intacto por restricción de la
+  revisión final.
 
 ---
 

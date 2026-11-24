@@ -184,8 +184,10 @@ detectado, operación conservada, reintento sin sobrescribir) y el
 ### Escenario 4 — Reintento interrumpido
 
 **Pendiente de despliegue.** Requiere cortar la conexión a mitad del envío contra
-la API real. Evidencia local: `sync_retry` y `syncService.test.ts` (mismo folio
-y una sola sincronización).
+la API real. Evidencia local: `sync_retry` (reanudación con la misma clave) y
+`orderService.idempotency.test.ts` (mismo folio y una sola creación). El
+archivo `syncService.test.ts` al que se hacía referencia aquí fue eliminado:
+la lógica equivalente vive en las pruebas Rust de `desktop/src-tauri/tests/`.
 
 ## Criterios de éxito (SC-001 a SC-006)
 
@@ -214,3 +216,42 @@ y una sola sincronización).
    fallos. El repo sólo contiene plantillas sin secretos (T046).
 4. El aviso `[PLUGIN_TIMINGS]` de Tailwind durante `npm run build` en `desktop/`
    es informativo: el build termina con `✓ built`.
+
+---
+
+# Correcciones de la revisión final (sprint-7)
+
+**Fecha**: 2026-11-23. Se corrigieron los hallazgos de integración de la revisión
+final de la rama. Los resultados de esta pasada (no incluidos en la tabla
+anterior, que corresponde al cierre de T048) son:
+
+| Comando (directorio) | Resultado | Salida representativa |
+| --- | --- | --- |
+| `npm test` (`backend/`) | ✅ | `Test Files 32 passed (32)` / `Tests 215 passed (215)` (4 nuevos de `orderSchemas.cola.test.ts`) |
+| `cargo test --manifest-path desktop/src-tauri/Cargo.toml` | ✅ | 11 destinos, **64 pruebas** en verde, 0 fallos (3 de configuración, 6 nuevos de mapeo/clasificación/WS) |
+| `cargo check --manifest-path desktop/src-tauri/Cargo.toml --all-targets` | ✅ | `Finished dev profile`, sin errores |
+| `npm run lint` (`frontend/`) | ✅ | `eslint .`, sin salida de error |
+| `npm run build` (`frontend/`) | ✅ | `✓ 2031 modules transformed`, `✓ built in 665ms` |
+| `npm run build` (`desktop/`) | ✅ | `✓ 2030 modules transformed`, `✓ built in 604ms` |
+
+## Afirmaciones corregidas en esta pasada
+
+1. **Idempotencia**: `X-Idempotency-Key` sólo se persiste en la creación de
+   pedidos. `/start`, `/ready`, `/deliver`, `/cancel` y los PATCH de menú no la
+   registran: la afirmación anterior de que "cada una admite la cabecera" era
+   falsa. Ver `specs/009-escritorio-tauri-offline/contracts/api-y-websocket.md`.
+2. **409 con valor remoto**: los endpoints reales de menú no tienen control
+   optimista de concurrencia, así que no devuelven el valor remoto. El código
+   ya lo lee si aparece, pero se marca como **aspiracional**.
+3. **Confirmaciones WS**: el servidor local descarta los mensajes entrantes; no
+   hay confirmaciones de recepción del cliente. Se documenta como aspiracional.
+4. **Estado completo al reconectar**: no existe un snapshot enviado por el
+   servidor; el cliente vuelve a leer API + cola (`refresh()`, `hayPendientes()`).
+5. **Referencia eliminada**: `syncService.test.ts` no existe; la cobertura
+   equivalente está en `orderService.idempotency.test.ts` y en
+   `desktop/src-tauri/tests/sync_retry.test.rs`.
+6. **Dirección de la cola**: `cambio_menu` ya no apunta a `/api/admin/menu`
+   (inexistente), sino a `PATCH /api/admin/menu-day/:id` y `PATCH /api/dishes/:id`.
+
+El detalle de cada hallazgo, decisiones y preocupaciones está en
+`.superpowers/sdd/sdd-plan/final-fix-report.md`.
