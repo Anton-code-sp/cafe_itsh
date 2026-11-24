@@ -5,6 +5,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 
+use chrono::Utc;
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{State, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode};
@@ -82,15 +83,70 @@ impl CanalEventos {
     }
 }
 
+/// Construye y difunde un evento a **todos** los clientes conectados.
+/// La hora se genera aquí para que ningún emisor pueda olvidarla (T028).
+pub fn emitir(
+    canal: &CanalEventos,
+    tipo: TipoEvento,
+    pedido_id: Option<String>,
+    payload: serde_json::Value,
+) -> Result<usize, ErrorWebSocket> {
+    let evento = EventoWebSocket {
+        tipo,
+        pedido_id,
+        payload,
+        emitido_en: Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+    };
+    canal.emitir(&evento)
+}
+
+/// Difunde el nuevo estado de un pedido a todas las pantallas de la cafetería.
+pub fn emitir_pedido_actualizado(
+    canal: &CanalEventos,
+    pedido_id: &str,
+    estado: &str,
+    accion: Option<&str>,
+) -> Result<usize, ErrorWebSocket> {
+    let mut payload = serde_json::json!({ "folio": pedido_id, "estado": estado });
+    if let Some(accion) = accion {
+        payload["accion"] = serde_json::Value::String(accion.to_string());
+    }
+    emitir(
+        canal,
+        TipoEvento::PedidoActualizado,
+        Some(pedido_id.to_string()),
+        payload,
+    )
+}
+
 /// Cabecera que transporta el token local. Nunca se acepta en la URL:
 /// las cadenas de consulta quedan en registros e historiales.
 pub const CABECERA_TOKEN: &str = "x-token-local";
+
+/// El navegador no puede fijar cabeceras arbitrarias al abrir un WebSocket,
+/// así que el mismo token viaja como subprotocolo. Sigue sin ir en la URL.
+pub const PROTOCOLO_TOKEN: &str = "cafe-token-local";
 
 /// Extrae el token de la cabecera `X-Token-Local`.
 pub fn token_de_cabeceras(cabeceras: &HeaderMap) -> Option<&str> {
     cabeceras
         .get(CABECERA_TOKEN)
         .and_then(|valor| valor.to_str().ok())
+}
+
+/// Token de cualquier cliente: cabecera propia o subprotocolo del navegador.
+pub fn token_de_peticion(cabeceras: &HeaderMap) -> Option<String> {
+    if let Some(token) = token_de_cabeceras(cabeceras) {
+        return Some(token.to_string());
+    }
+    cabeceras
+        .get(axum::http::header::SEC_WEBSOCKET_PROTOCOL)?
+        .to_str()
+        .ok()?
+        .split(',')
+        .map(str::trim)
+        .find(|protocolo| !protocolo.is_empty() && *protocolo != PROTOCOLO_TOKEN)
+        .map(str::to_string)
 }
 
 /// Compara el token recibido con el token local compartido.
@@ -160,7 +216,7 @@ pub fn router(canal: CanalEventos, token: String) -> Router {
 }
 
 async fn estado_handler(State(estado): State<EstadoWs>, cabeceras: HeaderMap) -> StatusCode {
-    if verificar_token(token_de_cabeceras(&cabeceras), &estado.token) {
+    if verificar_token(token_de_peticion(&cabeceras).as_deref(), &estado.token) {
         StatusCode::OK
     } else {
         StatusCode::UNAUTHORIZED
@@ -173,10 +229,13 @@ async fn ws_handler(
     cabeceras: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Result<impl IntoResponse, StatusCode> {
-    if !verificar_token(token_de_cabeceras(&cabeceras), &estado.token) {
+    if !verificar_token(token_de_peticion(&cabeceras).as_deref(), &estado.token) {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    Ok(upgrade.on_upgrade(move |socket| cliente(socket, estado.canal)))
+    let protocolos = [PROTOCOLO_TOKEN.to_string(), estado.token.clone()];
+    Ok(upgrade
+        .protocols(protocolos)
+        .on_upgrade(move |socket| cliente(socket, estado.canal)))
 }
 
 /// Acción a tomar con el resultado de leer el canal de eventos.
@@ -221,6 +280,12 @@ async fn cliente(mut socket: WebSocket, canal: CanalEventos) {
             }
         }
     }
+}
+
+/// URL que deben usar los clientes de la LAN. Se calcula en tiempo de
+/// ejecución: ni la dirección ni el token se escriben en el bundle.
+pub fn url_local(puerto: u16) -> Result<String, ErrorWebSocket> {
+    Ok(format!("ws://{}/ws", direccion_lan(puerto)?))
 }
 
 /// Levanta el servidor en la interfaz de la LAN; se llama desde `main.rs`.

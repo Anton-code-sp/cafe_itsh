@@ -8,7 +8,7 @@ use chrono::Utc;
 use desktop::queue::{ColaLocal, EstadoCola, OperacionCola};
 use desktop::session::{EstadoSesion, SesionLocal};
 use desktop::sync::{en_linea, sincronizar_cola, ClienteRender, ConfigReintento, ResumenSync};
-use desktop::websocket::{self, CanalEventos, EventoWebSocket, TipoEvento};
+use desktop::websocket::{self, CanalEventos, TipoEvento};
 use tauri::{Manager, State};
 use uuid::Uuid;
 
@@ -33,24 +33,6 @@ fn configurar() -> (String, u16) {
 
 fn ahora_iso() -> String {
     Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
-}
-
-/// Difunde un evento a los clientes conectados en la LAN.
-fn emitir(
-    eventos: &CanalEventos,
-    tipo: TipoEvento,
-    pedido_id: Option<String>,
-    payload: serde_json::Value,
-) {
-    let evento = EventoWebSocket {
-        tipo,
-        pedido_id,
-        payload,
-        emitido_en: ahora_iso(),
-    };
-    if let Err(error) = eventos.emitir(&evento) {
-        eprintln!("No se pudo difundir el evento: {error}");
-    }
 }
 
 #[tauri::command]
@@ -79,30 +61,10 @@ fn encolar(
     };
 
     // Un reintento con la misma clave devuelve la operación original: no se
-    // duplica ni se vuelve a difundir el evento de pedido creado.
+    // duplica ni se vuelve a difundir el evento de pedido creado. La difusión
+    // vive en `queue.rs`, que sólo emite al insertar una operación nueva.
     if guardada.id != id {
         return Ok(guardada.id);
-    }
-
-    if tipo == "pedido_mostrador" {
-        let datos: serde_json::Value =
-            serde_json::from_str(&operacion.payload).unwrap_or(serde_json::Value::Null);
-        let folio = datos
-            .get("folioLocal")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_string)
-            .unwrap_or_else(|| id.clone());
-        emitir(
-            &estado.eventos,
-            TipoEvento::PedidoCreado,
-            Some(folio.clone()),
-            serde_json::json!({
-                "folio": folio,
-                "origen": "mostrador",
-                "estado": "en_cola",
-                "registradoEn": operacion.creado_en,
-            }),
-        );
     }
 
     Ok(id)
@@ -162,6 +124,24 @@ fn estado_websocket(estado: State<'_, EstadoApp>) -> serde_json::Value {
     })
 }
 
+/// Datos que el cliente de la LAN necesita para conectarse. Ni la URL ni el
+/// token se escriben en el bundle: se calculan y entregan en memoria al abrir
+/// la app, y el token nunca viaja en la URL del WebSocket.
+#[tauri::command]
+fn configuracion_websocket(
+    estado: State<'_, EstadoApp>,
+) -> Result<serde_json::Value, String> {
+    if estado.token_local.is_empty() {
+        return Err("Falta WS_TOKEN: el WebSocket local no está disponible".to_string());
+    }
+    let url = websocket::url_local(estado.puerto_ws).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "url": url,
+        "token": estado.token_local,
+        "protocolo": websocket::PROTOCOLO_TOKEN,
+    }))
+}
+
 #[tauri::command]
 async fn sincronizar(estado: State<'_, EstadoApp>) -> Result<ResumenSync, String> {
     let token = sesion_autorizada(&estado)?.token;
@@ -173,18 +153,22 @@ async fn sincronizar(estado: State<'_, EstadoApp>) -> Result<ResumenSync, String
         .await
         .map_err(|e| e.to_string())?;
 
-    emitir(
+    if let Err(error) = websocket::emitir(
         &estado.eventos,
         TipoEvento::ColaSincronizada,
         None,
         serde_json::to_value(&resumen).unwrap_or(serde_json::Value::Null),
-    );
-    emitir(
+    ) {
+        eprintln!("No se pudo difundir el evento: {error}");
+    }
+    if let Err(error) = websocket::emitir(
         &estado.eventos,
         TipoEvento::ConexionCambiada,
         None,
         serde_json::json!({ "en_linea": en_linea(&resumen) }),
-    );
+    ) {
+        eprintln!("No se pudo difundir el evento: {error}");
+    }
 
     Ok(resumen)
 }
@@ -197,11 +181,15 @@ fn main() {
                 .path()
                 .app_data_dir()
                 .map_err(|e| format!("No se pudo obtener la carpeta de datos: {e}"))?;
-            let cola = ColaLocal::abrir(&carpeta.join("cola.sqlite"))
-                .map_err(|e| format!("No se pudo abrir la cola local: {e}"))?;
-
             let (token_local, puerto_ws) = configurar();
             let eventos = CanalEventos::nuevo();
+            // La cola conoce el difusor: guardar un pedido o un cambio de
+            // estado avisa a todas las pantallas de la LAN en el mismo acto.
+            let cola = ColaLocal::abrir_con_eventos(
+                &carpeta.join("cola.sqlite"),
+                eventos.clone(),
+            )
+            .map_err(|e| format!("No se pudo abrir la cola local: {e}"))?;
 
             if token_local.is_empty() {
                 eprintln!("Falta WS_TOKEN: el servidor de la LAN no se iniciará.");
@@ -233,6 +221,7 @@ fn main() {
             iniciar_sesion,
             sesion_actual,
             estado_websocket,
+            configuracion_websocket,
             sincronizar
         ])
         .run(tauri::generate_context!())

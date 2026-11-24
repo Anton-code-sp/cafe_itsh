@@ -10,6 +10,8 @@ use chrono::DateTime;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
+use crate::websocket::{self, CanalEventos, TipoEvento};
+
 /// Tipos de operación admitidos por la cola.
 pub const TIPOS_VALIDOS: [&str; 3] = ["pedido_mostrador", "cambio_estado", "cambio_menu"];
 
@@ -104,6 +106,8 @@ fn validar_hora(hora: &str) -> Result<(), ErrorCola> {
 /// Cola local respaldada por un único archivo SQLite.
 pub struct ColaLocal {
     conexion: Connection,
+    /// Canal opcional: las pruebas sin red y los usos antiguos no difunden.
+    eventos: Option<CanalEventos>,
 }
 
 impl ColaLocal {
@@ -111,19 +115,40 @@ impl ColaLocal {
     pub fn en_memoria() -> Result<Self, ErrorCola> {
         let cola = Self {
             conexion: Connection::open_in_memory().map_err(|e| ErrorCola::Abrir(e.to_string()))?,
+            eventos: None,
         };
         cola.migrar()?;
         Ok(cola)
     }
 
+    /// Igual que `en_memoria`, pero difunde los eventos al guardar (T023).
+    pub fn en_memoria_con_eventos(eventos: CanalEventos) -> Self {
+        let cola = Self {
+            conexion: Connection::open_in_memory().expect("la base en memoria debe abrirse"),
+            eventos: Some(eventos),
+        };
+        cola.migrar().expect("debe prepararse la cola en memoria");
+        cola
+    }
+
     /// Abre (o crea) el archivo de la cola compartida en la máquina anfitriona.
     pub fn abrir(ruta: &Path) -> Result<Self, ErrorCola> {
+        Self::abrir_interno(ruta, None)
+    }
+
+    /// Abre la cola compartida conectada al difusor de la LAN (T025).
+    pub fn abrir_con_eventos(ruta: &Path, eventos: CanalEventos) -> Result<Self, ErrorCola> {
+        Self::abrir_interno(ruta, Some(eventos))
+    }
+
+    fn abrir_interno(ruta: &Path, eventos: Option<CanalEventos>) -> Result<Self, ErrorCola> {
         if let Some(carpeta) = ruta.parent() {
             std::fs::create_dir_all(carpeta)
                 .map_err(|e| ErrorCola::Abrir(e.to_string()))?;
         }
         let cola = Self {
             conexion: Connection::open(ruta).map_err(|e| ErrorCola::Abrir(e.to_string()))?,
+            eventos,
         };
         cola.migrar()?;
         Ok(cola)
@@ -182,7 +207,61 @@ impl ColaLocal {
                 ],
             )
             .map(|_| ())
-            .map_err(|e| ErrorCola::Guardar(e.to_string()))
+            .map_err(|e| ErrorCola::Guardar(e.to_string()))?;
+
+        // Sólo se difunde aquí, en la inserción nueva. `encolar_idempotente`
+        // no llama a `encolar` cuando la clave ya existía, de modo que un
+        // reintento nunca repite el evento ni cambia el folio.
+        self.difundir(&operacion);
+        Ok(())
+    }
+
+    /// Avisa a la cocina en cuanto un pedido o un cambio de estado entra en
+    /// la cola compartida. Un fallo de difusión no deshace la escritura: el
+    /// sondeo de respaldo terminará reflejando el cambio.
+    fn difundir(&self, operacion: &OperacionCola) {
+        let Some(canal) = &self.eventos else { return };
+        let datos: serde_json::Value =
+            serde_json::from_str(&operacion.payload).unwrap_or(serde_json::Value::Null);
+        let texto = |clave: &str| {
+            datos
+                .get(clave)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        };
+
+        let resultado = match operacion.tipo.as_str() {
+            "pedido_mostrador" => {
+                let folio = texto("folioLocal").unwrap_or_else(|| operacion.id.clone());
+                websocket::emitir(
+                    canal,
+                    TipoEvento::PedidoCreado,
+                    Some(folio.clone()),
+                    serde_json::json!({
+                        "folio": folio,
+                        "origen": datos.get("origen").and_then(serde_json::Value::as_str)
+                            .unwrap_or("mostrador"),
+                        "estado": "en_cola",
+                        "registradoEn": operacion.creado_en,
+                    }),
+                )
+            }
+            "cambio_estado" => {
+                let folio = texto("pedidoId").unwrap_or_else(|| operacion.id.clone());
+                let estado = texto("estado").unwrap_or_default();
+                websocket::emitir_pedido_actualizado(
+                    canal,
+                    &folio,
+                    &estado,
+                    texto("accion").as_deref(),
+                )
+            }
+            // Los cambios de menú no afectan a la cola de cocina.
+            _ => return,
+        };
+        if let Err(error) = resultado {
+            eprintln!("No se pudo difundir el evento de la cola: {error}");
+        }
     }
 
     /// Guarda la operación o devuelve la que ya existe con la misma clave de
