@@ -105,6 +105,25 @@ export function KitchenPage() {
   useEffect(() => {
     const cancelar = suscribirseAEventosLocales({
       alEvento: (evento) => {
+        // El cambio de estado viaja en el payload del evento. Aplicarlo antes
+        // del refresco evita que la tarjeta vuelva a "Pendiente" durante el
+        // sondeo (Important 6).
+        if (evento.tipo === "pedido.actualizado") {
+          const folio = String(evento.payload.folio ?? evento.pedido_id ?? "");
+          const estado =
+            typeof evento.payload.estado === "string" ? evento.payload.estado : null;
+          if (folio && estado) {
+            setOrders((previos) =>
+              previos.map((pedido) =>
+                pedido.numero === folio || String(pedido.id) === folio
+                  ? { ...pedido, estado }
+                  : pedido,
+              ),
+            );
+          }
+          void refresh();
+          return;
+        }
         if (EVENTOS_QUE_ACTUALIZAN.has(evento.tipo)) void refresh();
       },
       alCambiarEstado: setEstadoWs,

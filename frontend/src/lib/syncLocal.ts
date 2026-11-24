@@ -23,6 +23,8 @@ export interface ResumenSync {
   duplicados: number;
   conflictos: number;
   fallidas: number;
+  /** Pedidos rechazados porque el precio vigente cambió desde el cobro offline. */
+  desacuerdosPrecio: number;
 }
 
 export interface ConflictoMenu {
@@ -33,15 +35,50 @@ export interface ConflictoMenu {
   detectadoEn: string;
 }
 
-/** Sincroniza la cola. Devuelve null si no hay Tauri o la sesión no autoriza. */
-export async function sincronizarAhora(): Promise<ResumenSync | null> {
+/** Resultado discriminado: el banner siempre puede explicar qué pasó. */
+export type ResultadoSync =
+  | { tipo: "exito"; resumen: ResumenSync }
+  | { tipo: "sin_tauri" | "sin_sesion" | "sin_configuracion" | "en_curso" | "error_red"; mensaje: string };
+
+/**
+ * Traduce el mensaje del núcleo a una causa accionable. Nunca se devuelve el
+ * error crudo: puede contener rutas o detalles internos (FR-011).
+ */
+export function interpretarErrorSync(detalle: string): ResultadoSync {
+  const texto = detalle.toLowerCase();
+  if (/sesion|sesión|inicia sesión/.test(texto)) {
+    return { tipo: "sin_sesion", mensaje: "Inicia sesión para sincronizar la cola." };
+  }
+  if (/configuracion|configuración|api_url|falta la url/.test(texto)) {
+    return {
+      tipo: "sin_configuracion",
+      mensaje:
+        "Falta la configuración de la API en este equipo. Pide al administrador que revise config.json.",
+    };
+  }
+  if (/en curso/.test(texto)) {
+    return { tipo: "en_curso", mensaje: "Ya hay una sincronización en curso; se reintentará." };
+  }
+  return {
+    tipo: "error_red",
+    mensaje: "No se pudo sincronizar ahora. La cola se conserva y se reintentará sola.",
+  };
+}
+
+/** Sincroniza la cola explicando siempre el motivo del resultado (Important 8). */
+export async function sincronizarAhora(): Promise<ResultadoSync> {
   const internals = tauri();
-  if (!internals) return null;
+  if (!internals) {
+    return {
+      tipo: "sin_tauri",
+      mensaje: "La sincronización automática requiere la app de escritorio.",
+    };
+  }
   try {
-    return await internals.invoke<ResumenSync>("sincronizar");
-  } catch {
-    // Sin sesión vigente o sin API_URL: no se muestra un error interno.
-    return null;
+    return { tipo: "exito", resumen: await internals.invoke<ResumenSync>("sincronizar") };
+  } catch (error) {
+    const detalle = error instanceof Error ? error.message : String(error);
+    return interpretarErrorSync(detalle);
   }
 }
 

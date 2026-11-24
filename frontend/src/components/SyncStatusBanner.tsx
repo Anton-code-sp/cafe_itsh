@@ -40,6 +40,13 @@ export function SyncStatusBanner() {
   }, []);
 
   const aplicarResumen = useCallback((resumen: ResumenSync) => {
+    if (resumen.desacuerdosPrecio > 0) {
+      setAviso({
+        texto: `${resumen.desacuerdosPrecio} pedido(s) no sincronizaron: el precio vigente cambió desde el cobro. Revisa el monto recibido antes de reintentar.`,
+        tono: "error",
+      });
+      return;
+    }
     if (resumen.conflictos > 0) {
       setAviso({
         texto: `${resumen.conflictos} cambio(s) del menú necesitan revisión. No se sobrescribió nada.`,
@@ -64,16 +71,28 @@ export function SyncStatusBanner() {
     });
   }, []);
 
-  const lanzarSincronizacion = useCallback(async () => {
+  const lanzarSincronizacion = useCallback(async (silencioso = false) => {
     if (enCurso.current) return;
-    if (typeof navigator !== "undefined" && !navigator.onLine) return;
-    if (!(await hayPendientes())) return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setAviso({
+        texto: "Sin conexión: los cambios quedan guardados en la cola local.",
+        tono: "info",
+      });
+      return;
+    }
     enCurso.current = true;
     try {
-      const resumen = await sincronizarAhora();
-      if (resumen) {
-        aplicarResumen(resumen);
+      if (!(await hayPendientes())) {
+        if (!silencioso) setAviso({ texto: "Conexión restablecida · todo está al día.", tono: "exito" });
+        return;
+      }
+      const resultado = await sincronizarAhora();
+      if (resultado.tipo === "exito") {
+        aplicarResumen(resultado.resumen);
         await cargarConflictos();
+      } else {
+        // Antes se devolvía null y el aviso "Sincronizando…" quedaba pegado.
+        setAviso({ texto: resultado.mensaje, tono: "error" });
       }
     } finally {
       enCurso.current = false;
@@ -85,7 +104,7 @@ export function SyncStatusBanner() {
     // provocar una cascada de renders sincronizada con el montaje.
     const inicial = window.setTimeout(() => {
       void cargarConflictos();
-      void lanzarSincronizacion();
+      void lanzarSincronizacion(true);
     }, 0);
 
     const alConectar = () => {
@@ -117,6 +136,7 @@ export function SyncStatusBanner() {
               duplicados: Number(datos.duplicados ?? 0),
               conflictos: Number(datos.conflictos ?? 0),
               fallidas: Number(datos.fallidas ?? 0),
+              desacuerdosPrecio: Number(datos.desacuerdosPrecio ?? 0),
             });
             void cargarConflictos();
           }

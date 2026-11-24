@@ -296,9 +296,73 @@ interface PayloadPedidoLocal {
   items?: Array<{ nombre?: string; cantidad?: number }>;
 }
 
+export interface CambioEstadoEnCola {
+  pedidoId: string;
+  accion: AccionEstadoCocina | null;
+  estado: string;
+}
+
+/** Cambios de estado pendientes de enviar, para aplicarlos a las tarjetas locales. */
+export function cambiosEstadoEnCola(operaciones: OperacionEnCola[]): CambioEstadoEnCola[] {
+  return operaciones
+    .filter(
+      (op) =>
+        op.tipo === "cambio_estado" &&
+        (op.estado === "en_cola" || op.estado === "enviando"),
+    )
+    .map((op) => {
+      try {
+        const datos = JSON.parse(op.payload) as {
+          pedidoId?: string;
+          accion?: string;
+          estado?: string;
+        };
+        if (!datos.pedidoId || !datos.estado) return null;
+        return {
+          pedidoId: datos.pedidoId,
+          accion: datos.accion === "start" || datos.accion === "ready" ? datos.accion : null,
+          estado: datos.estado,
+        };
+      } catch {
+        return null;
+      }
+    })
+    .filter((cambio): cambio is CambioEstadoEnCola => cambio !== null);
+}
+
+/**
+ * Aplica los cambios de estado pendientes a las tarjetas existentes por
+ * `pedidoId` (el id local negativo) o por folio (Important 6). Sin esto, un
+ * `start`/`ready` hecho sin conexión cambiaba la cola pero el KDS seguía
+ * pintando "Pendiente" hasta que se sincronizaba.
+ */
+export function aplicarCambiosEstadoLocales(
+  pedidos: PedidoLocalParaCocina[],
+  cambios: CambioEstadoEnCola[],
+): PedidoLocalParaCocina[] {
+  if (cambios.length === 0) return pedidos;
+  return pedidos.map((pedido) => {
+    const cambio = cambios.find(
+      (item) => item.pedidoId === String(pedido.id) || item.pedidoId === pedido.numero,
+    );
+    if (!cambio) return pedido;
+    return {
+      ...pedido,
+      estado: cambio.estado,
+      // "Listo" saca la tarjeta de la cola en la API; aquí se mantiene
+      // visible, marcada como local, porque el cambio aún no se envió.
+      soloLectura: true,
+      sinActualizar: true,
+    };
+  });
+}
+
 /** Pedidos del mostrador todavía en la cola, listos para pintar en el KDS. */
 export async function pedidosEnColaParaCocina(): Promise<PedidoLocalParaCocina[]> {
-  const pendientes = await pedidosEnCola();
+  const operaciones = await consultarCola();
+  const pendientes = operaciones.filter(
+    (op) => op.tipo === "pedido_mostrador" && op.estado === "en_cola",
+  );
   const visibles: PedidoLocalParaCocina[] = [];
   for (const operacion of pendientes) {
     // Doble barrera: los cambios de estado comparten cola con los pedidos
@@ -332,7 +396,7 @@ export async function pedidosEnColaParaCocina(): Promise<PedidoLocalParaCocina[]
       soloLectura: true,
     });
   }
-  return visibles;
+  return aplicarCambiosEstadoLocales(visibles, cambiosEstadoEnCola(operaciones));
 }
 
 /**
