@@ -1,6 +1,12 @@
 import { useCallback, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { api, clearSession, getStoredUser, setSession } from "./api";
+import {
+  api,
+  clearSession,
+  getStoredUser,
+  registrarSesionEnEscritorio,
+  setSession,
+} from "./api";
 import type { SessionUser } from "./api";
 import { AuthContext } from "./auth-context";
 import { homePathForRol } from "./paths";
@@ -19,6 +25,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       body: { correo, password },
     });
     setSession(result.token, result.user);
+    await registrarSesionEnEscritorio(result.token, result.user.rol);
     setUser(result.user);
     return result.user;
   }, []);

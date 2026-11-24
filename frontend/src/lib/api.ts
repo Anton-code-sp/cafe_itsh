@@ -40,6 +40,23 @@ export function setSession(token: string, user: SessionUser): void {
 export function clearSession(): void {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
+  const puente = tauri();
+  if (puente) void puente.invoke("cerrar_sesion").catch(() => undefined);
+}
+
+/**
+ * Pasa el mismo JWT del login al núcleo Tauri: así la cola sincroniza con la
+ * sesión del turno tanto en la web como en el escritorio (US4, T041).
+ */
+export async function registrarSesionEnEscritorio(token: string, rol: string): Promise<void> {
+  const puente = tauri();
+  if (!puente) return;
+  try {
+    await puente.invoke("iniciar_sesion", { token, rol });
+  } catch {
+    // Las rutas ya impiden entrar a quien no es personal; no se muestra un
+    // error interno del núcleo en la interfaz.
+  }
 }
 
 interface ApiOptions {
@@ -49,19 +66,76 @@ interface ApiOptions {
   idempotencyKey?: string;
 }
 
+interface TauriInternals {
+  invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
+}
+
+function tauri(): TauriInternals | null {
+  if (typeof window === "undefined") return null;
+  const global = window as Window & { __TAURI_INTERNALS__?: TauriInternals };
+  return global.__TAURI_INTERNALS__ ?? null;
+}
+
+/** true cuando la interfaz corre en Tauri; allí no hay clientes (US4, T042). */
+export function esEscritorio(): boolean {
+  return tauri() !== null;
+}
+
+let baseApi: Promise<string> | null = null;
+
+/**
+ * La web llama al mismo origen (`/api`). Tauri sirve la interfaz por su
+ * protocolo local, así que la URL se obtiene del núcleo: es la misma `API_URL`
+ * que usa la cola al sincronizar. Se guarda en caché para no repetir el IPC.
+ */
+function urlBase(): Promise<string> {
+  const puente = tauri();
+  if (!puente) return Promise.resolve("");
+  if (!baseApi) {
+    baseApi = puente
+      .invoke<{ url: string }>("configuracion_api")
+      .then((config) => config.url.replace(/\/+$/, ""))
+      .catch(() => {
+        baseApi = null;
+        return "";
+      });
+  }
+  return baseApi;
+}
+
 export async function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
+  const base = await urlBase();
+  if (tauri() && !base) {
+    throw new ApiError(
+      0,
+      "La conexión con la cafetería no está configurada en este equipo. Pide al administrador que la revise.",
+    );
+  }
+
   const headers: Record<string, string> = { "Content-Type": "application/json" };
+  // El JWT es el mismo en web y escritorio: se guarda en el almacenamiento de
+  // la WebView con las mismas claves y viaja en cada petición (US4, T041).
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   if (options.idempotencyKey !== undefined) {
     headers["X-Idempotency-Key"] = options.idempotencyKey;
   }
 
-  const res = await fetch(`/api${path}`, {
-    method: options.method ?? "GET",
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${base}/api${path}`, {
+      method: options.method ?? "GET",
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+  } catch {
+    // Nunca se muestra el error de red original: puede contener rutas o
+    // detalles internos (US4, T043 / FR-011).
+    throw new ApiError(
+      0,
+      "Sin conexión con la cafetería. Revisa tu red e inténtalo de nuevo.",
+    );
+  }
 
   if (res.status === 401) {
     clearSession();
@@ -73,7 +147,12 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   const data = (await res.json().catch(() => ({}))) as { error?: string };
 
   if (!res.ok) {
-    throw new ApiError(res.status, data.error ?? "Error del servidor");
+    throw new ApiError(
+      res.status,
+      res.status >= 500
+        ? "El servidor no está disponible ahora. Inténtalo de nuevo más tarde."
+        : data.error ?? "No se pudo completar la acción. Inténtalo de nuevo.",
+    );
   }
 
   return data as T;
