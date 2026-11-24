@@ -3,6 +3,7 @@ import { AuthProvider } from "./lib/auth";
 import { CartProvider } from "./lib/cart";
 import { esEscritorio } from "./lib/api";
 import { ProtectedRoute } from "./components/ProtectedRoute";
+import { SesionEscritorio } from "./components/SesionEscritorio";
 import { LoginPage } from "./pages/login/LoginPage";
 import { AdminLayout } from "./pages/admin/AdminLayout";
 import { AdminHomePage } from "./pages/admin/AdminHomePage";
@@ -38,6 +39,7 @@ export default function App() {
     <AuthProvider>
       <CartProvider>
         <BrowserRouter>
+          <SesionEscritorio />
           <Routes>
             <Route path="/login" element={<LoginPage />} />
 

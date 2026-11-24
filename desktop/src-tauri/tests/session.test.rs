@@ -127,3 +127,31 @@ fn cerrar_la_sesion_impide_seguir_usando_el_jwt() {
         Err(ErrorSesion::SinSesion)
     ));
 }
+
+/// Un proceso nuevo nace sin sesión aunque el JWT siga guardado en la WebView:
+/// basta con volver a registrar ese mismo token para seguir sincronizando
+/// (fix round 1, Important 1).
+#[test]
+fn reabrir_el_escritorio_recupera_la_sesion_persistida() {
+    let jwt_persistido = "jwt-guardado-en-localstorage";
+    let proceso_nuevo = EstadoSesion::nueva();
+    assert!(matches!(
+        proceso_nuevo.token_autorizado("2026-11-23T10:00:00Z"),
+        Err(ErrorSesion::SinSesion)
+    ));
+
+    let sesion =
+        SesionLocal::nueva(jwt_persistido.to_string(), "cocinero".to_string()).unwrap();
+    let fin = DateTime::parse_from_rfc3339(&sesion.expira_en)
+        .unwrap()
+        .with_timezone(&Utc);
+    let hora = (fin - Duration::hours(1))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    *proceso_nuevo.0.lock().unwrap() = Some(sesion);
+
+    assert_eq!(
+        proceso_nuevo.token_autorizado(&hora).unwrap(),
+        jwt_persistido
+    );
+}

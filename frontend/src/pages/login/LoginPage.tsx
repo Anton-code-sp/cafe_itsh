@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../lib/auth-context";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -10,9 +10,13 @@ import { RegisterForm } from "./RegisterForm";
 export function LoginPage() {
   const { login, homePath } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [correo, setCorreo] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  // Mensaje de la sesión persistida que el núcleo Tauri rechazó al arrancar.
+  const [error, setError] = useState<string | null>(
+    (location.state as { error?: string } | null)?.error ?? null,
+  );
   const [loading, setLoading] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
 

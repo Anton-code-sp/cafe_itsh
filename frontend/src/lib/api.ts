@@ -47,15 +47,20 @@ export function clearSession(): void {
 /**
  * Pasa el mismo JWT del login al núcleo Tauri: así la cola sincroniza con la
  * sesión del turno tanto en la web como en el escritorio (US4, T041).
+ * Si el núcleo rechaza el rol, se traduce a un mensaje claro: nunca se muestra
+ * el error interno del comando (fix round 1, Important 3).
  */
 export async function registrarSesionEnEscritorio(token: string, rol: string): Promise<void> {
   const puente = tauri();
   if (!puente) return;
   try {
     await puente.invoke("iniciar_sesion", { token, rol });
-  } catch {
-    // Las rutas ya impiden entrar a quien no es personal; no se muestra un
-    // error interno del núcleo en la interfaz.
+  } catch (error) {
+    const detalle = error instanceof Error ? error.message : String(error);
+    if (/rol/i.test(detalle)) {
+      throw new ApiError(403, "Acceso denegado: este rol no puede usar la app de escritorio");
+    }
+    throw new ApiError(0, "No se pudo iniciar la sesión en el escritorio. Inténtalo de nuevo.");
   }
 }
 
