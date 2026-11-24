@@ -5,6 +5,7 @@ import { RoleNavDrawer, type NavItem } from "../../components/nav/RoleNavDrawer"
 import { BottomBar, type BottomBarTab } from "../../components/nav/BottomBar";
 import { listReadyOrders } from "../../lib/api";
 import { CajaCartProvider } from "../../lib/caja-cart";
+import { SyncStatusBanner } from "../../components/SyncStatusBanner";
 
 export function CajaLayout() {
   const [readyCount, setReadyCount] = useState(0);
@@ -45,6 +46,7 @@ export function CajaLayout() {
         items={items}
         contentClassName="max-w-6xl pb-24"
       >
+        <SyncStatusBanner />
         <Outlet />
       </RoleNavDrawer>
       <BottomBar tabs={tabs} />
