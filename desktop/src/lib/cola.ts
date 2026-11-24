@@ -1,0 +1,192 @@
+/**
+ * Cola local del escritorio (US1, T018).
+ *
+ * El cliente genera el UUID de idempotencia y el folio `MOS-…` **antes** de
+ * intentar cobrar. Ese mismo UUID viaja en la cabecera `X-Idempotency-Key` y se
+ * reutiliza en cada reintento, de modo que el cobro quede registrado una sola
+ * vez tanto en la cola como en la API. El dinero siempre se maneja en centavos.
+ *
+ * En Tauri se invocan los comandos Rust `encolar` y `consultar_cola`. Fuera de
+ * Tauri (desarrollo en navegador) se usa un respaldo en `localStorage` con el
+ * mismo contrato, para que la interfaz de caja se pueda probar sin escritorio.
+ */
+
+export type EstadoColaLocal = "en_cola" | "enviando" | "sincronizado" | "conflicto";
+
+export type TipoOperacionCola = "pedido_mostrador" | "cambio_estado" | "cambio_menu";
+
+export interface OperacionEnCola {
+  id: string;
+  claveIdempotencia: string;
+  tipo: TipoOperacionCola;
+  payload: string;
+  estado: EstadoColaLocal;
+  intentos: number;
+  creadoEn: string;
+  sincronizadoEn: string | null;
+}
+
+export interface ItemPedidoParaCola {
+  menuDiaId: number;
+  cantidad: number;
+  nombre?: string;
+  precioCentavos?: number;
+}
+
+export interface PedidoMostradorParaCola {
+  items: ItemPedidoParaCola[];
+  totalCentavos: number;
+  montoRecibidoCentavos: number;
+  clienteNombre?: string;
+}
+
+export interface ResultadoEncole {
+  id: string;
+  claveIdempotencia: string;
+  folioLocal: string;
+  estado: "en_cola";
+  creadoEn: string;
+}
+
+const ALMACEN_COLA = "cafe_cola_offline";
+
+/** Genera un UUID v4 sin depender de paquetes externos. */
+export function generarClaveIdempotencia(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** Folio local derivado de la clave: al reutilizar la clave se reutiliza el folio. */
+export function generarFolioLocal(clave: string, fecha: Date = new Date()): string {
+  const ymd = `${fecha.getFullYear()}${String(fecha.getMonth() + 1).padStart(2, "0")}${String(fecha.getDate()).padStart(2, "0")}`;
+  const sufijo = clave.replaceAll("-", "").slice(0, 4).toUpperCase();
+  return `MOS-${ymd}-${sufijo}`;
+}
+
+interface TauriInternals {
+  invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
+}
+
+function tauri(): TauriInternals | null {
+  if (typeof window === "undefined") return null;
+  const global = window as Window & { __TAURI_INTERNALS__?: TauriInternals };
+  return global.__TAURI_INTERNALS__ ?? null;
+}
+
+function leerRespaldo(): OperacionEnCola[] {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(ALMACEN_COLA);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as OperacionEnCola[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function escribirRespaldo(operaciones: OperacionEnCola[]): void {
+  if (typeof localStorage === "undefined") return;
+  localStorage.setItem(ALMACEN_COLA, JSON.stringify(operaciones));
+}
+
+/** Encola un pedido de mostrador ya cobrado en efectivo. */
+export async function encolarPedidoMostrador(
+  pedido: PedidoMostradorParaCola,
+  opciones: { claveIdempotencia?: string; folioLocal?: string } = {},
+): Promise<ResultadoEncole> {
+  if (pedido.items.length === 0) {
+    throw new Error("El pedido debe incluir al menos un platillo");
+  }
+  if (!Number.isInteger(pedido.totalCentavos) || pedido.totalCentavos < 0) {
+    throw new Error("El total del pedido debe ser un entero en centavos");
+  }
+  if (!Number.isInteger(pedido.montoRecibidoCentavos) || pedido.montoRecibidoCentavos < 0) {
+    throw new Error("El monto recibido debe ser un entero en centavos");
+  }
+
+  const claveIdempotencia = opciones.claveIdempotencia ?? generarClaveIdempotencia();
+  const folioLocal = opciones.folioLocal ?? generarFolioLocal(claveIdempotencia);
+  const creadoEn = new Date().toISOString();
+  const payload = JSON.stringify({
+    folioLocal,
+    origen: "mostrador",
+    estado: "en_cola",
+    items: pedido.items,
+    totalCentavos: pedido.totalCentavos,
+    montoRecibidoCentavos: pedido.montoRecibidoCentavos,
+    clienteNombre: pedido.clienteNombre ?? null,
+    registradoEn: creadoEn,
+  });
+
+  const idCliente = generarClaveIdempotencia();
+  const internals = tauri();
+  if (internals) {
+    const id = await internals.invoke<string>("encolar", {
+      claveIdempotencia,
+      tipo: "pedido_mostrador",
+      payload,
+    });
+    return { id: id || idCliente, claveIdempotencia, folioLocal, estado: "en_cola", creadoEn };
+  }
+
+  // Respaldo del navegador: la clave única evita duplicar un reintento.
+  const guardadas = leerRespaldo();
+  const existente = guardadas.find((op) => op.claveIdempotencia === claveIdempotencia);
+  if (existente) {
+    const payloadPrevio = JSON.parse(existente.payload) as { folioLocal?: string };
+    return {
+      id: existente.id,
+      claveIdempotencia,
+      folioLocal: payloadPrevio.folioLocal ?? folioLocal,
+      estado: "en_cola",
+      creadoEn: existente.creadoEn,
+    };
+  }
+  const operacion: OperacionEnCola = {
+    id: idCliente,
+    claveIdempotencia,
+    tipo: "pedido_mostrador",
+    payload,
+    estado: "en_cola",
+    intentos: 0,
+    creadoEn,
+    sincronizadoEn: null,
+  };
+  escribirRespaldo([...guardadas, operacion]);
+  return { id: operacion.id, claveIdempotencia, folioLocal, estado: "en_cola", creadoEn };
+}
+
+/** Devuelve todas las operaciones de la cola compartida. */
+export async function consultarCola(): Promise<OperacionEnCola[]> {
+  const internals = tauri();
+  if (internals) {
+    return internals.invoke<OperacionEnCola[]>("consultar_cola");
+  }
+  return leerRespaldo();
+}
+
+/** Sólo los pedidos de mostrador todavía pendientes de sincronización. */
+export async function pedidosEnCola(): Promise<OperacionEnCola[]> {
+  const operaciones = await consultarCola();
+  return operaciones.filter(
+    (op) => op.tipo === "pedido_mostrador" && op.estado === "en_cola",
+  );
+}
+
+/** Folio local de una operación encolada, para mostrarlo en la interfaz. */
+export function folioDeOperacion(operacion: OperacionEnCola): string | null {
+  try {
+    const datos = JSON.parse(operacion.payload) as { folioLocal?: string };
+    return datos.folioLocal ?? null;
+  } catch {
+    return null;
+  }
+}
