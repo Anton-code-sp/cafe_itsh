@@ -142,6 +142,31 @@ fn configuracion_websocket(
     }))
 }
 
+/// Avisa a las demás pantallas de un cambio de estado aplicado en línea.
+/// No encola nada: la API ya hizo la transición y `/start` y `/ready` no
+/// registran la clave de idempotencia, así que reenviarla daría un 409.
+#[tauri::command]
+fn difundir_cambio_estado(
+    estado: State<'_, EstadoApp>,
+    pedido_id: String,
+    accion: String,
+) -> Result<(), String> {
+    let estado_nuevo = match accion.as_str() {
+        "start" => "En preparación",
+        "ready" => "Listo",
+        otra => return Err(format!("Acción de cocina no válida: {otra}")),
+    };
+    if let Err(error) = websocket::emitir_pedido_actualizado(
+        &estado.eventos,
+        &pedido_id,
+        estado_nuevo,
+        Some(&accion),
+    ) {
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn sincronizar(estado: State<'_, EstadoApp>) -> Result<ResumenSync, String> {
     let token = sesion_autorizada(&estado)?.token;
@@ -222,6 +247,7 @@ fn main() {
             sesion_actual,
             estado_websocket,
             configuracion_websocket,
+            difundir_cambio_estado,
             sincronizar
         ])
         .run(tauri::generate_context!())

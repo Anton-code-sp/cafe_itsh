@@ -47,11 +47,19 @@ export async function obtenerConfiguracionWs(): Promise<ConfiguracionWs | null> 
   }
 }
 
+/** La configuración puede fallar al arrancar; se reintenta un número acotado. */
+const MAX_REINTENTOS_CONFIG = 5;
+
+const esperaConRetroceso = (intento: number): number =>
+  Math.min(30_000, 1_000 * 2 ** intento);
+
 interface SuscripcionWs {
   alEvento: (evento: EventoLocal) => void;
   alCambiarEstado: (estado: EstadoWs) => void;
   /** Al volver a conectar se pide el estado completo de la cola. */
   alReconectar?: () => void;
+  /** El anfitrión detectó un `Lagged`: hay que pedir ya el estado completo. */
+  alReanudar?: () => void;
 }
 
 /** Abre el socket, reintenta con retroceso exponencial y devuelve el cierre. */
@@ -60,14 +68,23 @@ export function suscribirseAEventosLocales(opciones: SuscripcionWs): () => void 
   let temporizador: ReturnType<typeof setTimeout> | null = null;
   let activo = true;
   let intento = 0;
+  let intentosConfig = 0;
   let configuracion: ConfiguracionWs | null = null;
 
   const conectar = async () => {
     configuracion = await obtenerConfiguracionWs();
     if (!configuracion || !activo) {
       opciones.alCambiarEstado("sin_configuracion");
+      if (activo && intentosConfig < MAX_REINTENTOS_CONFIG) {
+        const espera = esperaConRetroceso(intentosConfig);
+        intentosConfig += 1;
+        temporizador = setTimeout(() => {
+          void conectar();
+        }, espera);
+      }
       return;
     }
+    intentosConfig = 0;
 
     const ws = new WebSocket(configuracion.url, [
       configuracion.protocolo,
@@ -84,7 +101,12 @@ export function suscribirseAEventosLocales(opciones: SuscripcionWs): () => void 
       if (typeof mensaje.data !== "string") return;
       try {
         const evento = JSON.parse(mensaje.data) as EventoLocal;
-        if (evento && typeof evento.tipo === "string") opciones.alEvento(evento);
+        if (!evento || typeof evento.tipo !== "string") return;
+        if (evento.tipo === "cola.reanudada") {
+          opciones.alReanudar?.();
+          return;
+        }
+        opciones.alEvento(evento);
       } catch {
         // Un mensaje corrupto no debe tumbar la suscripción.
       }
@@ -93,7 +115,7 @@ export function suscribirseAEventosLocales(opciones: SuscripcionWs): () => void 
     ws.onclose = () => {
       if (!activo) return;
       opciones.alCambiarEstado("desconectado");
-      const espera = Math.min(30_000, 1_000 * 2 ** intento);
+      const espera = esperaConRetroceso(intento);
       intento += 1;
       temporizador = setTimeout(() => {
         void conectar();

@@ -299,7 +299,15 @@ interface PayloadPedidoLocal {
 /** Pedidos del mostrador todavía en la cola, listos para pintar en el KDS. */
 export async function pedidosEnColaParaCocina(): Promise<PedidoLocalParaCocina[]> {
   const pendientes = await pedidosEnCola();
-  return pendientes.map((operacion) => {
+  const visibles: PedidoLocalParaCocina[] = [];
+  for (const operacion of pendientes) {
+    // Doble barrera: los cambios de estado comparten cola con los pedidos
+    // (T027). Ni uno ni una operación sin folio `MOS-…` pueden convertirse
+    // en una tarjeta fantasma del KDS usando el UUID como folio.
+    if (operacion.tipo !== "pedido_mostrador" || operacion.estado !== "en_cola") continue;
+    const folio = folioDeOperacion(operacion);
+    if (!folio?.startsWith("MOS-")) continue;
+
     let datos: PayloadPedidoLocal = {};
     try {
       datos = JSON.parse(operacion.payload) as PayloadPedidoLocal;
@@ -308,9 +316,9 @@ export async function pedidosEnColaParaCocina(): Promise<PedidoLocalParaCocina[]
     }
     const creadoEn = datos.registradoEn ?? operacion.creadoEn;
     const edad = Date.now() - new Date(creadoEn).getTime();
-    return {
+    visibles.push({
       id: idNegativo(operacion.id),
-      numero: datos.folioLocal ?? folioDeOperacion(operacion) ?? operacion.id,
+      numero: folio,
       tipo: "mostrador",
       estado: "Pendiente",
       clienteNombre: datos.clienteNombre ?? null,
@@ -322,6 +330,29 @@ export async function pedidosEnColaParaCocina(): Promise<PedidoLocalParaCocina[]
         cantidad: item.cantidad ?? 1,
       })),
       soloLectura: true,
-    };
-  });
+    });
+  }
+  return visibles;
+}
+
+/**
+ * Difunde un cambio de estado ya aplicado por la API sin meterlo en la cola.
+ *
+ * Los endpoints `/start` y `/ready` del backend NO aceptan `X-Idempotency-Key`
+ * (sólo la creación de pedidos la registra). Encolar un cambio que la API ya
+ * aplicó provocaría una segunda transición —rechazada con 409— al sincronizar.
+ * Por eso en línea sólo se avisa a las demás pantallas; la cola se usa cuando
+ * no había internet y el cambio todavía debe enviarse.
+ */
+export async function difundirCambioEstadoCocina(
+  pedidoId: string,
+  accion: AccionEstadoCocina,
+): Promise<void> {
+  const internals = tauri();
+  if (!internals) return;
+  try {
+    await internals.invoke("difundir_cambio_estado", { pedidoId, accion });
+  } catch (error) {
+    console.warn("No se pudo difundir el cambio de estado", error);
+  }
 }

@@ -7,7 +7,8 @@
 use axum::http::HeaderMap;
 use desktop::queue::{ColaLocal, OperacionCola};
 use desktop::websocket::{
-    token_de_peticion, CanalEventos, EventoWebSocket, TipoEvento, CABECERA_TOKEN, PROTOCOLO_TOKEN,
+    senal_reanudada, token_de_peticion, CanalEventos, EventoWebSocket, TipoEvento, CABECERA_TOKEN,
+    PROTOCOLO_TOKEN,
 };
 
 fn operacion(id: &str, clave: &str, tipo: &str, payload: &str) -> OperacionCola {
@@ -88,6 +89,17 @@ async fn guardar_un_cambio_de_estado_emite_pedido_actualizado() {
     assert_eq!(evento.payload["estado"], "En preparación");
     assert_eq!(evento.payload["accion"], "start");
     assert!(!evento.emitido_en.is_empty(), "toda difusión lleva su hora");
+}
+
+#[test]
+fn un_reanudamiento_avisar_para_pedir_el_estado_completo() {
+    let senal: serde_json::Value =
+        serde_json::from_str(&senal_reanudada()).expect("la señal debe ser JSON válido");
+    assert_eq!(senal["tipo"], "cola.reanudada");
+    assert!(
+        senal["emitido_en"].as_str().is_some_and(|hora| !hora.is_empty()),
+        "la señal lleva hora para poder descartar una antigua"
+    );
 }
 
 #[test]

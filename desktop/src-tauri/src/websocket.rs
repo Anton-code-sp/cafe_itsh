@@ -246,6 +246,17 @@ pub enum AccionEvento {
     Detener,
 }
 
+/// Señal explícita que avisa al navegador de que perdió eventos. El cliente
+/// responde pidiendo el estado completo, sin depender del sondeo de 4 s.
+pub fn senal_reanudada() -> String {
+    serde_json::json!({
+        "tipo": "cola.reanudada",
+        "payload": {},
+        "emitido_en": Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+    })
+    .to_string()
+}
+
 /// Un `Lagged` significa que el cliente se quedó atrás, no que debamos
 /// desconectarlo: se reanuda el stream desde el evento más reciente.
 pub fn accion_para(resultado: Result<String, RecvError>) -> AccionEvento {
@@ -267,7 +278,17 @@ async fn cliente(mut socket: WebSocket, canal: CanalEventos) {
                             break;
                         }
                     }
-                    AccionEvento::Reanudar => continue,
+                    AccionEvento::Reanudar => {
+                        // El stream sigue abierto, pero faltaron eventos:
+                        // pedimos al cliente el estado completo de la cola.
+                        if socket
+                            .send(Message::Text(senal_reanudada().into()))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
                     AccionEvento::Detener => break,
                 }
             }

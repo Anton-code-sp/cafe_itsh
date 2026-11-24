@@ -12,6 +12,7 @@ import {
   leerAnticipados,
 } from "../../../../desktop/src/lib/anticipadosCache";
 import {
+  difundirCambioEstadoCocina,
   encolarCambioEstadoCocina,
   generarClaveIdempotencia,
   pedidosEnColaParaCocina,
@@ -113,29 +114,27 @@ export function KitchenPage() {
         if (EVENTOS_QUE_ACTUALIZAN.has(evento.tipo)) void refresh();
       },
       alCambiarEstado: setEstadoWs,
-      // Al reconectar se pide el estado completo en vez de fiarse de un solo
-      // evento: cubre también los `Lagged` del canal de difusión.
+      // Al volver a conectar se pide el estado completo en vez de fiarse de un
+      // solo evento.
       alReconectar: () => {
+        void refresh();
+      },
+      // El anfitrión avisa cuando el canal se reanuda tras un `Lagged`; el
+      // socket sigue abierto, así que esto no depende del sondeo de 4 s.
+      alReanudar: () => {
         void refresh();
       },
     });
     return cancelar;
   }, [refresh]);
 
-  const replicarCambio = (
-    pedidoId: string,
-    accion: AccionEstadoCocina,
-    claveIdempotencia: string,
-  ) =>
-    encolarCambioEstadoCocina(pedidoId, accion, { claveIdempotencia }).catch(
-      () => undefined,
-    );
-
   const handleAction = async (order: KitchenOrder, action: AccionEstadoCocina) => {
     setBusyId(order.id);
     setError(null);
-    // La misma clave viaja a la API y a la cola: si el cambio ya se aplicó en
-    // línea, el reintento de sincronización no lo vuelve a hacer (T027).
+    // La clave viaja a la API. Los endpoints `/start` y `/ready` NO la
+    // registran: si la llamada sale bien sólo difundimos el evento, porque
+    // encolar el mismo cambio provocaría una segunda transición (409) al
+    // sincronizar. Sin red sí se encola con esa misma clave.
     const claveIdempotencia = generarClaveIdempotencia();
     try {
       if (action === "start") {
@@ -143,11 +142,17 @@ export function KitchenPage() {
       } else {
         await readyOrder(order.id, claveIdempotencia);
       }
-      await replicarCambio(String(order.id), action, claveIdempotencia);
+      await difundirCambioEstadoCocina(String(order.id), action);
       await refresh();
     } catch (err) {
       if (esFalloDeRed(err)) {
-        await replicarCambio(String(order.id), action, claveIdempotencia);
+        try {
+          await encolarCambioEstadoCocina(String(order.id), action, {
+            claveIdempotencia,
+          });
+        } catch {
+          // La cola ya avisó; el sondeo seguirá intentando la lectura.
+        }
         setError("Cambio guardado en la cola local; se verá en las demás pantallas");
       } else {
         setError(err instanceof Error ? err.message : "No se pudo actualizar el pedido");
