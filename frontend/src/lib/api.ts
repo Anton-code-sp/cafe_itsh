@@ -45,12 +45,17 @@ export function clearSession(): void {
 interface ApiOptions {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
+  /** UUID generado en el cliente; se reutiliza en los reintentos de la cola. */
+  idempotencyKey?: string;
 }
 
 export async function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (options.idempotencyKey !== undefined) {
+    headers["X-Idempotency-Key"] = options.idempotencyKey;
+  }
 
   const res = await fetch(`/api${path}`, {
     method: options.method ?? "GET",
@@ -212,8 +217,11 @@ export function quoteOrder(items: OrderItemInput[]): Promise<Quote> {
   return api<Quote>(`/orders/quote?items=${encodeURIComponent(qs)}`);
 }
 
-export function createOrder(items: OrderItemInput[]): Promise<CreatedOrder> {
-  return api<CreatedOrder>("/orders", { method: "POST", body: { items } });
+export function createOrder(
+  items: OrderItemInput[],
+  idempotencyKey?: string,
+): Promise<CreatedOrder> {
+  return api<CreatedOrder>("/orders", { method: "POST", body: { items }, idempotencyKey });
 }
 
 export function getOrder(id: number): Promise<OrderDetail> {
@@ -250,12 +258,19 @@ export interface RecentCounterOrder {
   creadoEn: string;
 }
 
-export function createCounterOrder(body: {
-  clienteNombre?: string;
-  items: OrderItemInput[];
-  montoRecibido: string | number;
-}): Promise<CreatedCounterOrder> {
-  return api<CreatedCounterOrder>("/counter/orders", { method: "POST", body });
+export function createCounterOrder(
+  body: {
+    clienteNombre?: string;
+    items: OrderItemInput[];
+    montoRecibido: string | number;
+  },
+  idempotencyKey?: string,
+): Promise<CreatedCounterOrder> {
+  return api<CreatedCounterOrder>("/counter/orders", {
+    method: "POST",
+    body,
+    idempotencyKey,
+  });
 }
 
 export function listRecentCounterOrders(): Promise<{ orders: RecentCounterOrder[] }> {
