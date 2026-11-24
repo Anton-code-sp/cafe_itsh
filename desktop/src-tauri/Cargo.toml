@@ -47,7 +47,7 @@ path = "tests/queue_offline.test.rs"
 
 [[test]]
 name = "session_test"
-path = "tests/session_test.rs"
+path = "tests/session.test.rs"
 
 [[test]]
 name = "sync_test"

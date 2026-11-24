@@ -32,4 +32,33 @@ describe("requireRole", () => {
   it("acepta cualquiera de los roles listados", () => {
     expect(run("cajero", "administrador", "cajero").error).toBeUndefined();
   });
+
+  // US4, T040: el cliente de escritorio usa el mismo JWT y los mismos roles
+  // que la web. Un `usuario` (alumno/docente) está autenticado pero no entra
+  // a ninguna de las tres áreas del personal.
+  it("un usuario autenticado recibe 403 en cada rol del escritorio", () => {
+    for (const rol of ["administrador", "cajero", "cocinero"]) {
+      const { error } = run("usuario", rol);
+      expect(error).toBeInstanceOf(ApiError);
+      expect((error as ApiError).status).toBe(403);
+      expect((error as ApiError).message).toBe(
+        "Tu rol usuario no tiene permiso para esta operación",
+      );
+    }
+  });
+
+  it("cada rol del personal entra sólo a su área, tanto en web como en escritorio", () => {
+    const personal = ["administrador", "cajero", "cocinero"];
+    for (const rol of personal) {
+      expect(run(rol, rol).error).toBeUndefined();
+      for (const ajeno of personal.filter((otro) => otro !== rol)) {
+        expect((run(rol, ajeno).error as ApiError).status).toBe(403);
+      }
+    }
+  });
+
+  it("la denegación no expone errores internos", () => {
+    const mensaje = (run("usuario", "administrador").error as ApiError).message;
+    expect(mensaje).not.toMatch(/stack|select |token|jwt|error:/i);
+  });
 });
