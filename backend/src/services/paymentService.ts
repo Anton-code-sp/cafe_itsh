@@ -11,7 +11,8 @@ import { formatCents } from "../utils/money.js";
 
 export interface PaymentIntent {
   reference: string;
-  status: "pending";
+  /** `sin_pago` indica que no hay referencia real: nunca se inventa una. */
+  status: "pending" | "sin_pago";
 }
 
 export interface PaymentConfirmation {

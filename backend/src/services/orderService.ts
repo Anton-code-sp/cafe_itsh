@@ -136,8 +136,9 @@ export async function quoteOrder(items: OrderItemInput[]): Promise<Quote> {
 
 /**
  * Adapta un pedido ya registrado a la respuesta de creación. No se vuelve a
- * llamar a la pasarela de pago: en un reintento el pago ya se intentó y hay
- * que devolver la referencia original (o un marcador si no llegó a haber pago).
+ * llamar a la pasarela de pago: en un reintento se devuelve la referencia real
+ * si existe y, si no hubo pago, cadena vacía con estado `sin_pago` (nunca se
+ * inventa una referencia).
  */
 function pedidoReutilizado(pedido: PedidoPorClave): CreatedOrder {
   return {
@@ -149,8 +150,8 @@ function pedidoReutilizado(pedido: PedidoPorClave): CreatedOrder {
       fechaRecoleccion: pedido.fechaRecoleccion,
     },
     payment: {
-      reference: pedido.referenciaPago ?? `reutilizado-${pedido.id}`,
-      status: "pending",
+      reference: pedido.referenciaPago ?? "",
+      status: pedido.referenciaPago ? "pending" : "sin_pago",
     },
     reutilizado: true,
   };

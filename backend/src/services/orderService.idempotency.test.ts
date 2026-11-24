@@ -129,9 +129,25 @@ describe("orderService idempotencia", () => {
     expect(resultado.order.estado).toBe("Pendiente");
     expect(resultado.order.fechaRecoleccion).toBe("2026-11-24T11:30:00");
     expect(resultado.payment.reference).toBe("pay_sandbox_abc123");
+    expect(resultado.payment.status).toBe("pending");
     expect(resultado.reutilizado).toBe(true);
     expect(createPaymentMock).not.toHaveBeenCalled();
     expect(connectMock).not.toHaveBeenCalled();
+  });
+
+  it("reintento sin pago no fabrica una referencia", async () => {
+    claveRegistrada({
+      ...pedidoAnticipado,
+      id: 17,
+      numero: "PED-20261123-0002",
+      referenciaPago: null,
+    });
+
+    const resultado = await createOrder(7, [{ menuDiaId: 42, cantidad: 2 }], CLAVE);
+
+    expect(resultado.payment).toEqual({ reference: "", status: "sin_pago" });
+    expect(JSON.stringify(resultado)).not.toContain("reutilizado-");
+    expect(createPaymentMock).not.toHaveBeenCalled();
   });
 
   it("reintento con el menú cambiado devuelve el pedido con su estado actual", async () => {
