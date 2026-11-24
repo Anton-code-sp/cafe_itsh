@@ -185,6 +185,35 @@ impl ColaLocal {
             .map_err(|e| ErrorCola::Guardar(e.to_string()))
     }
 
+    /// Guarda la operación o devuelve la que ya existe con la misma clave de
+    /// idempotencia. El cliente genera esa clave con UUID antes de encolar y la
+    /// reutiliza en cada reintento, de modo que un fallo de red nunca duplica
+    /// el pedido ni cambia el folio que vio el cajero.
+    pub fn encolar_idempotente(
+        &self,
+        operacion: &OperacionCola,
+    ) -> Result<OperacionCola, ErrorCola> {
+        if let Some(existente) = self.por_clave(&operacion.clave_idempotencia)? {
+            return Ok(existente);
+        }
+        self.encolar(operacion)?;
+        Ok(operacion.clone())
+    }
+
+    /// Busca una operación por la clave de idempotencia generada en el cliente.
+    pub fn por_clave(&self, clave: &str) -> Result<Option<OperacionCola>, ErrorCola> {
+        self.conexion
+            .query_row(
+                "SELECT id, clave_idempotencia, tipo, payload, estado, intentos,
+                        creado_en, sincronizado_en
+                 FROM cola_local WHERE clave_idempotencia = ?1",
+                params![clave],
+                fila_a_operacion,
+            )
+            .optional()
+            .map_err(|e| ErrorCola::Consultar(e.to_string()))
+    }
+
     /// Devuelve la primera operación pendiente, si la hay.
     pub fn siguiente_pendiente(&self) -> Result<Option<OperacionCola>, ErrorCola> {
         self.conexion
