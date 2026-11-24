@@ -31,4 +31,5 @@ design/
 # Herramientas y artefactos locales
 .opencode/
 .stitch/
+.superpowers/
 skills-lock.json
