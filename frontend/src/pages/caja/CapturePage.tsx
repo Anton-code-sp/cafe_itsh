@@ -93,6 +93,8 @@ export function CapturePage() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return menu.filter((m) => {
+      // Tampoco se muestran los platillos agotados de la copia local.
+      if (!m.disponible) return false;
       if (category && m.categoria !== category) return false;
       if (!q) return true;
       return m.nombre.toLowerCase().includes(q);

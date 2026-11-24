@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowLeft, CheckCircle2 } from "lucide-react";
 import { createCounterOrder, ApiError } from "../../lib/api";
@@ -19,6 +19,20 @@ interface ChargeSuccess {
   enCola: boolean;
 }
 
+interface IdentificadorCobro {
+  claveIdempotencia: string;
+  folioLocal: string;
+}
+
+/** Sólo un fallo real de red autoriza a crear un cobro en la cola local. */
+function esFalloDeRed(err: unknown): boolean {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
+  // fetch() rechaza con TypeError cuando no hay conexión; otros errores son
+  // fallos de la operación y deben mostrarse, no convertirse en cobros locales.
+  if (err instanceof TypeError) return true;
+  return err instanceof Error && /fetch|network/i.test(err.message);
+}
+
 export function CheckoutPage() {
   const navigate = useNavigate();
   const {
@@ -33,6 +47,10 @@ export function CheckoutPage() {
   const [success, setSuccess] = useState<ChargeSuccess | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // La clave y el folio se generan una sola vez por pedido. El botón
+  // "Reintentar cobro" debe reutilizarlos: si el backend creó el pedido pero se
+  // perdió la respuesta, una clave nueva duplicaría el cobro.
+  const identificadorCobro = useRef<IdentificadorCobro | null>(null);
 
   const handleCharge = async () => {
     setSuccess(null);
@@ -55,10 +73,14 @@ export function CheckoutPage() {
       return;
     }
 
-    // La clave y el folio se generan ANTES de cobrar: si cae la red se reutilizan
-    // al encolar y en cada reintento, sin crear un segundo pedido.
-    const claveIdempotencia = generarClaveIdempotencia();
-    const folioLocal = generarFolioLocal(claveIdempotencia);
+    if (!identificadorCobro.current) {
+      const claveIdempotencia = generarClaveIdempotencia();
+      identificadorCobro.current = {
+        claveIdempotencia,
+        folioLocal: generarFolioLocal(claveIdempotencia),
+      };
+    }
+    const { claveIdempotencia, folioLocal } = identificadorCobro.current;
     const items = lines.map((l) => ({ menuDiaId: l.menuDiaId, cantidad: l.cantidad }));
 
     setLoading(true);
@@ -75,8 +97,8 @@ export function CheckoutPage() {
       });
       clear();
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.message);
+      if (err instanceof ApiError || !esFalloDeRed(err)) {
+        setError(err instanceof Error ? err.message : "No se pudo crear el pedido");
       } else {
         // Sin conexión: el cobro queda guardado localmente con el mismo folio.
         try {
@@ -114,6 +136,8 @@ export function CheckoutPage() {
     clear();
     setSuccess(null);
     setError(null);
+    // Sólo un pedido nuevo estrena clave y folio.
+    identificadorCobro.current = null;
     navigate("/caja/capturar");
   };
 
