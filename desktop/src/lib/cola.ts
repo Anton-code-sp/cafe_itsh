@@ -263,6 +263,67 @@ export async function encolarCambioEstadoCocina(
 }
 
 /* ------------------------------------------------------------------------- *
+ * US3 — ediciones del menú hechas sin conexión (Important 7)
+ * ------------------------------------------------------------------------- */
+
+export type CambiosMenuParaCola = {
+  precio?: number;
+  disponible?: boolean;
+  especial?: boolean;
+  activo?: boolean;
+};
+
+/** Recurso real del backend que debe recibir el PATCH al sincronizar. */
+export type RecursoMenuCola = "menu-day" | "dish";
+
+/**
+ * Encola una edición de `/admin` que la API no pudo recibir. El payload guarda
+ * el id de la fila del menú del día, el nombre para el aviso de conflicto y el
+ * objeto `cambios` que `sync.rs` envía como cuerpo del PATCH real
+ * `/api/admin/menu-day/:id`.
+ */
+export async function encolarCambioMenu(
+  platilloId: number,
+  nombre: string,
+  cambios: CambiosMenuParaCola,
+  recurso: RecursoMenuCola = "menu-day",
+): Promise<string> {
+  if (!Number.isInteger(platilloId) || platilloId <= 0) {
+    throw new Error("La fila del menú no es válida");
+  }
+  if (Object.keys(cambios).length === 0) {
+    throw new Error("No hay cambios de menú que guardar");
+  }
+  const claveIdempotencia = generarClaveIdempotencia();
+  const payload = JSON.stringify({ platilloId, nombre, recurso, cambios });
+  const internals = tauri();
+  if (internals) {
+    const id = await internals.invoke<string>("encolar", {
+      claveIdempotencia,
+      tipo: "cambio_menu",
+      payload,
+    });
+    return id;
+  }
+  const guardadas = leerRespaldo();
+  const id = generarClaveIdempotencia();
+  escribirRespaldo([
+    ...guardadas,
+    {
+      id,
+      claveIdempotencia,
+      tipo: "cambio_menu",
+      payload,
+      estado: "en_cola",
+      intentos: 0,
+      creadoEn: new Date().toISOString(),
+      sincronizadoEn: null,
+    },
+  ]);
+  return id;
+}
+
+/* ------------------------------------------------------------------------- *
  * US2 — lo que la cocina pinta cuando la API no responde
  * ------------------------------------------------------------------------- */
 

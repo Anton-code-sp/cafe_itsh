@@ -3,7 +3,9 @@
 use std::sync::{Arc, Mutex};
 
 use desktop::queue::{ColaLocal, EstadoCola, OperacionCola};
-use desktop::sync::{ClienteApi, ConfigReintento, ErrorSync, RespuestaApi, ResumenSync};
+use desktop::sync::{
+    cuerpo_para, ClienteApi, ConfigReintento, ErrorSync, RespuestaApi, ResumenSync,
+};
 
 #[derive(Debug, Clone)]
 struct Llamada {
@@ -334,6 +336,21 @@ fn mapea_las_rutas_del_contrato() {
             .unwrap(),
         "/api/admin/menu-day/3"
     );
+    assert_eq!(
+        cliente
+            .ruta_para(
+                "cambio_menu",
+                r#"{"platilloId":9,"recurso":"dish","cambios":{"activo":false}}"#
+            )
+            .unwrap(),
+        "/api/dishes/9"
+    );
+    let cuerpo = cuerpo_para(
+        "cambio_menu",
+        r#"{"platilloId":9,"recurso":"dish","cambios":{"activo":false}}"#,
+    )
+    .unwrap();
+    assert_eq!(cuerpo, r#"{"activo":false}"#);
 }
 
 /// El payload exacto que guarda `cola.ts`, convertido al contrato de la API.

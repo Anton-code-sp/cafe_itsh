@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { getDishes, getMenuDay, updateMenuDayRow } from "../../../lib/api";
+import { esFalloDeRed, getDishes, getMenuDay, updateMenuDayRow } from "../../../lib/api";
+import { encolarCambioMenu } from "../../../../../desktop/src/lib/cola";
 import type { Dish, MenuDayRow } from "../../../lib/api";
 import { Button } from "../../../components/ui/button";
 import { PublishDishDialog } from "../../../components/menu/PublishDishDialog";
@@ -46,6 +47,18 @@ export function MenuDayPage() {
       setError(null);
       load();
     } catch (err) {
+      if (esFalloDeRed(err)) {
+        // Important 7: antes no había productor de `cambio_menu` y el
+        // sincronizador apuntaba a un endpoint inexistente.
+        try {
+          const nombre = rows.find((r) => r.id === id)?.nombre ?? `fila #${id}`;
+          await encolarCambioMenu(id, nombre, changes);
+          setError("Cambio guardado sin conexión; se enviará al reconectar.");
+        } catch {
+          setError("No se pudo guardar el cambio en la cola local");
+        }
+        return;
+      }
       setError(err instanceof Error ? err.message : "Error al actualizar la fila");
       load();
     }

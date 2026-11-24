@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { getDishes, updateDish } from "../../../lib/api";
+import { esFalloDeRed, getDishes, updateDish } from "../../../lib/api";
+import { encolarCambioMenu } from "../../../../../desktop/src/lib/cola";
 import type { Dish } from "../../../lib/api";
 import { Button } from "../../../components/ui/button";
 import { DishFormDialog } from "../../../components/dishes/DishFormDialog";
@@ -30,6 +31,20 @@ export function DishesPage() {
       await updateDish(dish.id, { activo: !dish.activo });
       load();
     } catch (err) {
+      if (esFalloDeRed(err)) {
+        try {
+          await encolarCambioMenu(
+            dish.id,
+            dish.nombre,
+            { activo: !dish.activo },
+            "dish",
+          );
+          setError("Cambio guardado sin conexión; se enviará al reconectar.");
+        } catch {
+          setError("No se pudo guardar el cambio en la cola local");
+        }
+        return;
+      }
       setError(err instanceof Error ? err.message : "Error al actualizar el platillo");
     }
   }

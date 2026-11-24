@@ -80,6 +80,19 @@ fn un_409_de_menu_se_detecta_y_anuncia_sin_sobrescribir() {
 }
 
 #[test]
+fn el_aviso_ya_entiende_el_valor_remoto_cuando_el_backend_lo_devuelva() {
+    // Aspiracional: hoy los endpoints reales no incluyen `valorRemoto` en el
+    // 409 (no hay concurrencia optimista), pero el contrato está listo para
+    // mostrarlo sin inventar datos (Important 7).
+    let conflicto = detectar_conflicto_menu(
+        &operacion_menu(),
+        r#"{"error":"precio cambiado","valorRemoto":"60.00"}"#,
+    )
+    .unwrap();
+    assert_eq!(conflicto.valor_remoto.as_deref(), Some("60.00"));
+}
+
+#[test]
 fn un_409_de_otro_tipo_no_se_confunde_con_conflicto_de_menu() {
     let mut pedido = operacion_menu();
     pedido.tipo = "pedido_mostrador".to_string();

@@ -401,10 +401,12 @@ pub fn clasificar_ok(tipo: &str, cuerpo: String) -> RespuestaApi {
 
 /// Detecta un 409 de menú y prepara el aviso para la interfaz (T037, FR-012).
 ///
-/// El endpoint `/api/admin/menu` responde `{"error": "..."}` sin el valor
-/// remoto, así que `valor_remoto` queda vacío: se anuncia la razón del
-/// servidor y se deja claro que NO se sobrescribió nada. Si en el futuro el
-/// 409 incluye `valorRemoto`, se muestra sin inventar datos.
+/// Los endpoints reales `/api/admin/menu-day/:id` y `/api/dishes/:id` responden
+/// hoy `{"error": "..."}` sin el valor remoto (no hay control optimista de
+/// concurrencia), así que `valor_remoto` queda vacío: se anuncia la razón del
+/// servidor y se deja claro que NO se sobrescribió nada. El código ya lee
+/// `valorRemoto`/`valor_remoto`/`remoteValue` si el backend los añade, sin
+/// inventar datos (aspiracional; ver contrato).
 pub fn detectar_conflicto_menu(operacion: &OperacionCola, cuerpo: &str) -> Option<ConflictoMenu> {
     if operacion.tipo != "cambio_menu" {
         return None;
@@ -560,7 +562,18 @@ impl ClienteRender {
                     .get("platilloId")
                     .and_then(Value::as_i64)
                     .ok_or_else(|| ErrorSync::Api(400, "falta platilloId".to_string()))?;
-                Ok(format!("/api/admin/menu-day/{id}"))
+                let recurso = datos
+                    .get("recurso")
+                    .and_then(Value::as_str)
+                    .unwrap_or("menu-day");
+                match recurso {
+                    "menu-day" => Ok(format!("/api/admin/menu-day/{id}")),
+                    "dish" => Ok(format!("/api/dishes/{id}")),
+                    otra => Err(ErrorSync::Api(
+                        400,
+                        format!("recurso de menú desconocido: {otra}"),
+                    )),
+                }
             }
             _ => Err(ErrorSync::Cola(ErrorCola::TipoInvalido(tipo.to_string()))),
         }
