@@ -5,17 +5,25 @@ import { createCounterOrder, ApiError } from "../../lib/api";
 import { useCajaCart } from "../../lib/caja-cart-context";
 import { formatCents, toCents } from "../../lib/money";
 import { CounterCart } from "../../components/counter/CounterCart";
+import {
+  encolarPedidoMostrador,
+  generarClaveIdempotencia,
+  generarFolioLocal,
+} from "../../../../desktop/src/lib/cola";
 
 interface ChargeSuccess {
   numero: string;
   total: string;
   cambioCents: number;
+  /** true cuando no hubo conexión y el cobro quedó en la cola local. */
+  enCola: boolean;
 }
 
 export function CheckoutPage() {
   const navigate = useNavigate();
   const {
     lines,
+    clienteNombre,
     montoRecibido,
     totalCents,
     setQuantity,
@@ -47,22 +55,56 @@ export function CheckoutPage() {
       return;
     }
 
+    // La clave y el folio se generan ANTES de cobrar: si cae la red se reutilizan
+    // al encolar y en cada reintento, sin crear un segundo pedido.
+    const claveIdempotencia = generarClaveIdempotencia();
+    const folioLocal = generarFolioLocal(claveIdempotencia);
+    const items = lines.map((l) => ({ menuDiaId: l.menuDiaId, cantidad: l.cantidad }));
+
     setLoading(true);
     try {
-      const created = await createCounterOrder({
-        items: lines.map((l) => ({ menuDiaId: l.menuDiaId, cantidad: l.cantidad })),
-        montoRecibido,
-      });
+      const created = await createCounterOrder(
+        { clienteNombre: clienteNombre || undefined, items, montoRecibido },
+        claveIdempotencia,
+      );
       setSuccess({
         numero: created.order.numero,
         total: created.order.total,
         cambioCents: recibidoCents - toCents(created.order.total),
+        enCola: false,
       });
       clear();
     } catch (err) {
-      setError(
-        err instanceof ApiError || err instanceof Error ? err.message : "No se pudo crear el pedido",
-      );
+      if (err instanceof ApiError) {
+        setError(err.message);
+      } else {
+        // Sin conexión: el cobro queda guardado localmente con el mismo folio.
+        try {
+          await encolarPedidoMostrador(
+            {
+              items: lines.map((l) => ({
+                menuDiaId: l.menuDiaId,
+                cantidad: l.cantidad,
+                nombre: l.nombre,
+                precioCentavos: toCents(l.precio),
+              })),
+              totalCentavos: totalCents,
+              montoRecibidoCentavos: recibidoCents,
+              clienteNombre: clienteNombre || undefined,
+            },
+            { claveIdempotencia, folioLocal },
+          );
+          setSuccess({
+            numero: folioLocal,
+            total: formatCents(totalCents),
+            cambioCents: recibidoCents - totalCents,
+            enCola: true,
+          });
+          clear();
+        } catch {
+          setError("No se pudo guardar el pedido en la cola local");
+        }
+      }
     } finally {
       setLoading(false);
     }
@@ -91,12 +133,26 @@ export function CheckoutPage() {
           />
           <p className="font-mono text-[22px] font-bold text-on-surface">{success.numero}</p>
           <p className="mt-1 text-body-base text-on-surface-variant">
-            Cobro confirmado: <strong>${success.total}</strong> · Cambio:{" "}
+            {success.enCola ? "Cobro registrado sin conexión" : "Cobro confirmado"}:{" "}
+            <strong>${success.total}</strong> · Cambio:{" "}
             <strong>${formatCents(success.cambioCents)}</strong>
           </p>
-          <span className="mt-3 inline-block rounded-full bg-status-paid px-3 py-1 text-label-md font-semibold text-white">
-            Pagado
-          </span>
+          <div className="mt-3 flex flex-wrap justify-center gap-2">
+            {success.enCola && (
+              <span className="rounded-full bg-secondary-container px-3 py-1 text-label-md font-semibold text-on-secondary-container">
+                En cola · pendiente de sincronización
+              </span>
+            )}
+            <span className="rounded-full bg-status-paid px-3 py-1 text-label-md font-semibold text-white">
+              Pagado
+            </span>
+          </div>
+          {success.enCola && (
+            <p className="mt-3 text-label-md text-on-surface-variant">
+              Guardamos el folio local y el UUID del cobro. Se enviará automáticamente al volver la
+              conexión, sin duplicarlo.
+            </p>
+          )}
           <div className="mt-6">
             <button
               type="button"

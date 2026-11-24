@@ -4,6 +4,12 @@ import { ArrowLeft, Search } from "lucide-react";
 import { getMenu, type MenuItem } from "../../lib/api";
 import { useCajaCart } from "../../lib/caja-cart-context";
 import { formatCents } from "../../lib/money";
+import { folioDeOperacion, pedidosEnCola } from "../../../../desktop/src/lib/cola";
+import {
+  etiquetaVigencia,
+  guardarInstantaneaMenu,
+  leerInstantaneaMenu,
+} from "../../../../desktop/src/lib/menuCache";
 import { QuantityStepper } from "../../components/counter/QuantityStepper";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
@@ -24,15 +30,37 @@ export function CapturePage() {
   const [category, setCategory] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [foliosEnCola, setFoliosEnCola] = useState<string[]>([]);
+  const [usandoCache, setUsandoCache] = useState(false);
 
   const load = useCallback(() => {
     getMenu()
       .then((res) => {
         setMenu(res.items);
+        guardarInstantaneaMenu(res.items);
+        setUsandoCache(false);
         setError(null);
       })
-      .catch((err: unknown) => {
-        setError(err instanceof Error ? err.message : "No se pudo cargar el menú de hoy");
+      .catch(() => {
+        // Sin internet se usa la instantánea local de platillos y precios.
+        const cache = leerInstantaneaMenu();
+        if (cache && cache.platillos.length > 0) {
+          setMenu(
+            cache.platillos.map((p) => ({
+              id: p.platilloId,
+              nombre: p.nombre,
+              categoria: null,
+              descripcion: null,
+              precio: formatCents(p.precioCentavos),
+              disponible: p.disponible,
+              especial: false,
+            })),
+          );
+          setUsandoCache(etiquetaVigencia(cache) === "sin actualizar");
+          setError(null);
+        } else {
+          setError("No se pudo cargar el menú de hoy y no hay una copia local.");
+        }
       })
       .finally(() => setLoaded(true));
   }, []);
@@ -40,6 +68,16 @@ export function CapturePage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    pedidosEnCola()
+      .then((operaciones) =>
+        setFoliosEnCola(
+          operaciones.map(folioDeOperacion).filter((folio): folio is string => folio !== null),
+        ),
+      )
+      .catch(() => undefined);
+  }, []);
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -74,6 +112,26 @@ export function CapturePage() {
         </button>
         <h1 className="font-display text-headline-md text-on-surface">Nuevo pedido</h1>
       </header>
+
+      {(foliosEnCola.length > 0 || usandoCache) && (
+        <div
+          role="status"
+          className="mb-4 rounded-lg border border-outline-variant bg-secondary-container p-4 text-label-md text-on-secondary-container"
+        >
+          {foliosEnCola.length > 0 && (
+            <>
+              <p className="font-semibold">
+                {foliosEnCola.length} pedido{foliosEnCola.length === 1 ? "" : "s"} en cola ·
+                pendiente de sincronización
+              </p>
+              <p className="mt-1 font-mono">Folios locales: {foliosEnCola.join(", ")}</p>
+            </>
+          )}
+          {usandoCache && (
+            <p className="mt-1 font-semibold">Menú sin actualizar: se usa la copia local.</p>
+          )}
+        </div>
+      )}
 
       <div className="mb-4 space-y-1.5">
         <Label htmlFor="cliente-nombre">Cliente (opcional)</Label>
