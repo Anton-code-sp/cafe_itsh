@@ -8,6 +8,17 @@ const menuItemSchema = z.object({
     .min(1, { error: "La cantidad debe ser al menos 1" }),
 });
 
+/**
+ * Cabecera de idempotencia de la cola offline (specs/009). Express normaliza
+ * los nombres de cabecera a minúsculas, por eso la clave va en minúsculas.
+ * Es opcional para no romper a los clientes web que aún no la envían.
+ */
+export const idempotencyHeadersSchema = z.object({
+  "x-idempotency-key": z
+    .uuid({ error: "La cabecera X-Idempotency-Key debe ser un UUID válido" })
+    .optional(),
+});
+
 export const createOrderSchema = z.object({
   items: z
     .array(menuItemSchema)
