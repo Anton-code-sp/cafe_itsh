@@ -5,8 +5,10 @@ use std::net::IpAddr;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use desktop::websocket::{
-    verificar_token, CanalEventos, ErrorWebSocket, EventoWebSocket, TipoEvento,
+    accion_para, elegir_ip_lan, token_de_cabeceras, verificar_token, AccionEvento, CanalEventos,
+    ErrorWebSocket, EventoWebSocket, TipoEvento, CABECERA_TOKEN,
 };
+use tokio::sync::broadcast::error::RecvError;
 use tower::ServiceExt;
 
 #[test]
@@ -45,6 +47,14 @@ fn valida_el_token_local_compartido() {
     assert!(!verificar_token(Some("otro"), "token-secreto"));
     assert!(!verificar_token(None, "token-secreto"));
     assert!(!verificar_token(Some("token-secreto"), ""));
+}
+
+#[test]
+fn el_token_se_lee_de_la_cabecera_y_nunca_de_la_url() {
+    let mut cabeceras = axum::http::HeaderMap::new();
+    cabeceras.insert(CABECERA_TOKEN, "token-secreto".parse().unwrap());
+    assert_eq!(token_de_cabeceras(&cabeceras), Some("token-secreto"));
+    assert!(token_de_cabeceras(&axum::http::HeaderMap::new()).is_none());
 }
 
 #[test]
@@ -101,7 +111,8 @@ async fn el_endpoint_de_estado_exige_el_token() {
         .unwrap();
     assert_eq!(sin_token.status(), StatusCode::UNAUTHORIZED);
 
-    let con_token = router
+    let token_en_url = router
+        .clone()
         .oneshot(
             Request::builder()
                 .uri("/estado?token=token-secreto")
@@ -110,7 +121,77 @@ async fn el_endpoint_de_estado_exige_el_token() {
         )
         .await
         .unwrap();
+    assert_eq!(
+        token_en_url.status(),
+        StatusCode::UNAUTHORIZED,
+        "el token en la cadena de consulta no debe autorizar"
+    );
+
+    let con_token = router
+        .oneshot(
+            Request::builder()
+                .uri("/estado")
+                .header(CABECERA_TOKEN, "token-secreto")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     assert_eq!(con_token.status(), StatusCode::OK);
+}
+
+#[test]
+fn un_lagged_no_desconecta_al_cliente() {
+    assert_eq!(
+        accion_para(Ok("evento".to_string())),
+        AccionEvento::Enviar("evento".to_string())
+    );
+    assert_eq!(
+        accion_para(Err(RecvError::Lagged(3))),
+        AccionEvento::Reanudar
+    );
+    assert_eq!(accion_para(Err(RecvError::Closed)), AccionEvento::Detener);
+}
+
+#[tokio::test]
+async fn un_cliente_retrasado_puede_reanudar_el_stream() {
+    let canal = CanalEventos::nuevo();
+    let mut receptor = canal.suscribir();
+    let evento = EventoWebSocket {
+        tipo: TipoEvento::PedidoActualizado,
+        pedido_id: None,
+        payload: serde_json::json!({}),
+        emitido_en: "2026-11-23T10:00:00Z".to_string(),
+    };
+
+    for _ in 0..70 {
+        canal.emitir(&evento).unwrap();
+    }
+    let resultado = receptor.recv().await;
+    assert_eq!(accion_para(resultado), AccionEvento::Reanudar);
+}
+
+#[test]
+fn elige_una_ip_privada_de_forma_determinista() {
+    let interfaces = [
+        ("Ethernet", "192.168.1.10".parse::<IpAddr>().unwrap()),
+        ("Wi-Fi", "10.0.0.2".parse().unwrap()),
+        ("Ethernet", "127.0.0.1".parse().unwrap()),
+        ("Ethernet", "8.8.8.8".parse().unwrap()),
+        ("Adaptador VPN", "10.9.0.1".parse().unwrap()),
+    ];
+    assert_eq!(
+        elegir_ip_lan(interfaces.iter().map(|(nombre, ip)| (*nombre, *ip))),
+        Some("10.0.0.2".parse().unwrap()),
+        "se elige la menor IP privada de un adaptador físico"
+    );
+
+    let solo_vpn = [("VPN", "10.9.0.1".parse::<IpAddr>().unwrap())];
+    assert_eq!(
+        elegir_ip_lan(solo_vpn.iter().map(|(nombre, ip)| (*nombre, *ip))),
+        None,
+        "un adaptador virtual no expone el servidor a la cafetería"
+    );
 }
 
 #[test]

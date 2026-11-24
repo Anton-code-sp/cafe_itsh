@@ -4,7 +4,7 @@
 //! reintentos. Así, si la caída ocurre después de que la API guardó el pedido,
 //! el reintento devuelve el pedido existente en vez de crear otro.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::Utc;
 use reqwest::StatusCode;
@@ -38,7 +38,7 @@ pub enum RespuestaApi {
     Conflicto(String),
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum ErrorSync {
     #[error("error de red: {0}")]
     Red(String),
@@ -70,6 +70,33 @@ pub struct ResumenSync {
     pub fallidas: usize,
 }
 
+/// Recupera el acceso a la cola aunque otro hilo haya dejado el mutex
+/// envenenado. SQLite es transaccional y no comparte memoria con el guard,
+/// por lo que la operación sigue siendo consistente y no se atasca en
+/// `enviando` por un pánico ajeno.
+fn acceso_cola(cola: &Arc<Mutex<ColaLocal>>) -> Result<MutexGuard<'_, ColaLocal>, ErrorSync> {
+    match cola.lock() {
+        Ok(guarda) => Ok(guarda),
+        Err(envenenado) => Ok(envenenado.into_inner()),
+    }
+}
+
+/// Un fallo de red o un error del servidor (5xx) merece otro intento.
+/// Un 4xx distinto de 409 no: el problema es la petición, no la conexión.
+fn reintentable(error: &ErrorSync) -> bool {
+    match error {
+        ErrorSync::Red(_) => true,
+        ErrorSync::Api(codigo, _) => *codigo >= 500,
+        _ => false,
+    }
+}
+
+/// Estado de conexión que se difunde al terminar una pasada.
+/// Un conflicto no es sincronización correcta: no anunciamos "todo en línea".
+pub fn en_linea(resumen: &ResumenSync) -> bool {
+    resumen.fallidas == 0 && resumen.conflictos == 0
+}
+
 /// Envía todas las operaciones `en_cola`, con reintento ante fallo de red.
 ///
 /// Devuelve un resumen: una operación conflictiva o fallida no detiene a las
@@ -85,7 +112,7 @@ pub async fn sincronizar_cola<C: ClienteApi>(
     // Instantánea: una operación que agota sus reintentos vuelve a `en_cola`,
     // pero no debe reprocesarse en la misma pasada (si no, nunca termina).
     let pendientes: Vec<OperacionCola> = {
-        let guarda = cola.lock().map_err(|e| ErrorSync::Cola(ErrorCola::Consultar(e.to_string())))?;
+        let guarda = acceso_cola(cola)?;
         guarda
             .todas()?
             .into_iter()
@@ -110,12 +137,11 @@ async fn sincronizar_una<C: ClienteApi>(
     resumen: &mut ResumenSync,
 ) -> Result<(), ErrorSync> {
     let id = &operacion.id;
-    {
-        let guarda = cola.lock().map_err(|e| ErrorSync::Cola(ErrorCola::Guardar(e.to_string())))?;
-        guarda.marcar_enviando(id)?;
-    }
 
     for intento in 0..total_intentos {
+        // Cada intento parte de `en_cola`: respeta las transiciones del modelo.
+        acceso_cola(cola)?.marcar_enviando(id)?;
+
         match cliente
             .enviar(&operacion.tipo, &operacion.clave_idempotencia, &operacion.payload)
             .await
@@ -131,16 +157,16 @@ async fn sincronizar_una<C: ClienteApi>(
                 return Ok(());
             }
             Ok(RespuestaApi::Conflicto(_)) => {
-                let guarda = cola.lock().map_err(|e| ErrorSync::Cola(ErrorCola::Guardar(e.to_string())))?;
-                guarda.marcar_conflicto(id)?;
-                resumen.conflictos += 1;
+                guardar_conflicto(cola, id, resumen)?;
                 return Ok(());
             }
-            Err(ErrorSync::Red(_)) => {
-                {
-                    let guarda = cola.lock().map_err(|e| ErrorSync::Cola(ErrorCola::Guardar(e.to_string())))?;
-                    guarda.marcar_en_cola(id)?;
-                }
+            // 409 también puede llegar como Err desde el transporte.
+            Err(ErrorSync::Api(409, _)) => {
+                guardar_conflicto(cola, id, resumen)?;
+                return Ok(());
+            }
+            Err(error) if reintentable(&error) => {
+                acceso_cola(cola)?.marcar_en_cola(id)?;
                 if intento + 1 == total_intentos {
                     resumen.fallidas += 1;
                     return Ok(());
@@ -151,12 +177,11 @@ async fn sincronizar_una<C: ClienteApi>(
                     .saturating_mul(1u64 << intento.min(10));
                 sleep(Duration::from_millis(espera)).await;
             }
-            Err(_otro) => {
-                // Un error de validación no se reintenta: se marca como conflicto
-                // para que la persona revise la operación sin perderla.
-                let guarda = cola.lock().map_err(|e| ErrorSync::Cola(ErrorCola::Guardar(e.to_string())))?;
-                guarda.marcar_conflicto(id)?;
-                resumen.conflictos += 1;
+            Err(_) => {
+                // Un 4xx distinto de 409 no se reintenta, pero tampoco puede
+                // quedarse en `enviando`: vuelve a la cola para revisarlo.
+                acceso_cola(cola)?.marcar_en_cola(id)?;
+                resumen.fallidas += 1;
                 return Ok(());
             }
         }
@@ -168,8 +193,18 @@ async fn sincronizar_una<C: ClienteApi>(
 /// Guarda la hora ISO en que la API confirmó la operación.
 fn guardar_sincronizado(cola: &Arc<Mutex<ColaLocal>>, id: &str) -> Result<(), ErrorSync> {
     let cuando = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
-    let guarda = cola.lock().map_err(|e| ErrorSync::Cola(ErrorCola::Guardar(e.to_string())))?;
-    guarda.marcar_sincronizado(id, &cuando)?;
+    acceso_cola(cola)?.marcar_sincronizado(id, &cuando)?;
+    Ok(())
+}
+
+/// Reserva el estado `conflicto` para respuestas 409 de la API.
+fn guardar_conflicto(
+    cola: &Arc<Mutex<ColaLocal>>,
+    id: &str,
+    resumen: &mut ResumenSync,
+) -> Result<(), ErrorSync> {
+    acceso_cola(cola)?.marcar_conflicto(id)?;
+    resumen.conflictos += 1;
     Ok(())
 }
 

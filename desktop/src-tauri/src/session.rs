@@ -5,7 +5,7 @@
 
 use std::sync::Mutex;
 
-use chrono::Local;
+use chrono::{Local, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Roles que pueden usar el escritorio de la cafetería.
@@ -24,6 +24,8 @@ pub enum ErrorSesion {
     RolInvalido(String),
     #[error("el token de sesión está vacío")]
     TokenVacio,
+    #[error("la sesión venció; inicia sesión de nuevo")]
+    Vencida,
     #[error("la hora {0} no tiene formato ISO")]
     HoraInvalida(String),
 }
@@ -38,22 +40,55 @@ impl SesionLocal {
             return Err(ErrorSesion::RolInvalido(rol));
         }
         let hoy = Local::now().date_naive();
-        let fin = hoy
+        let fin_local = hoy
             .and_hms_opt(23, 59, 59)
+            .and_then(|hora| hora.and_local_timezone(Local).single())
             .ok_or_else(|| ErrorSesion::HoraInvalida("fin del turno".to_string()))?;
+        // Se guarda en UTC para compararlo con la hora UTC de `main.rs`;
+        // la zona horaria de la cafetería no debe acortar el turno.
+        let fin_utc = fin_local.with_timezone(&Utc);
         Ok(Self {
             token,
             rol,
-            expira_en: fin.format("%Y-%m-%dT%H:%M:%S").to_string(),
+            expira_en: fin_utc.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
         })
+    }
+
+    /// Normaliza una hora ISO a `%Y-%m-%dT%H:%M:%SZ`, con o sin la `Z` inicial.
+    fn normalizar(hora: &str) -> Option<String> {
+        if hora.len() == 20 && hora.ends_with('Z') {
+            Some(hora.to_string())
+        } else if hora.len() == 19 {
+            Some(format!("{hora}Z"))
+        } else {
+            None
+        }
     }
 
     /// Comprueba que la sesión siga vigente a la hora indicada (formato ISO).
     ///
-    /// Ambas cadenas usan `%Y-%m-%dT%H:%M:%S`, por lo que la comparación
-    /// lexicográfica equivale a la cronológica sin depender de zonas horarias.
+    /// Con ambas horas normalizadas a la misma forma, la comparación
+    /// lexicográfica equivale a la cronológica para fechas del mismo turno.
     pub fn vigente(&self, ahora: &str) -> bool {
-        ahora.len() == 19 && ahora <= self.expira_en.as_str()
+        let ahora = match Self::normalizar(ahora) {
+            Some(hora) => hora,
+            None => return false,
+        };
+        let expira = match Self::normalizar(&self.expira_en) {
+            Some(hora) => hora,
+            None => return false,
+        };
+        ahora <= expira
+    }
+
+    /// Devuelve el JWT sólo si la sesión sigue vigente a la hora indicada.
+    /// Es la comprobación que hacen los comandos antes de enviar a la API.
+    pub fn token_autorizado(&self, ahora: &str) -> Result<&str, ErrorSesion> {
+        if self.vigente(ahora) {
+            Ok(&self.token)
+        } else {
+            Err(ErrorSesion::Vencida)
+        }
     }
 }
 

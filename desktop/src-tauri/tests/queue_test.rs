@@ -1,6 +1,6 @@
 //! Pruebas mínimas del esquema de la cola local (T012), escritas antes del código.
 
-use desktop::queue::{ColaLocal, EstadoCola, OperacionCola};
+use desktop::queue::{ColaLocal, ErrorCola, EstadoCola, OperacionCola};
 
 fn operacion(id: &str, clave: &str) -> OperacionCola {
     OperacionCola {
@@ -55,14 +55,69 @@ fn aplica_las_transiciones_de_estado() {
         Some("2026-11-23T10:01:00Z")
     );
 
-    cola.marcar_enviando("op-2").unwrap();
-    cola.marcar_en_cola("op-2").unwrap();
-    let reintentada = &cola.todas().unwrap()[0];
+    // Un fallo sigue la ruta en_cola → enviando → en_cola.
+    cola.encolar(&operacion("op-6", "clave-6")).unwrap();
+    cola.marcar_enviando("op-6").unwrap();
+    cola.marcar_en_cola("op-6").unwrap();
+    let reintentada = cola
+        .todas()
+        .unwrap()
+        .into_iter()
+        .find(|op| op.id == "op-6")
+        .unwrap();
     assert_eq!(reintentada.estado, EstadoCola::EnCola);
     assert_eq!(reintentada.intentos, 1, "cada fallo aumenta los intentos");
 
-    cola.marcar_conflicto("op-2").unwrap();
-    assert_eq!(cola.todas().unwrap()[0].estado, EstadoCola::Conflicto);
+    // Un conflicto sigue la ruta en_cola → enviando → conflicto.
+    cola.marcar_enviando("op-6").unwrap();
+    cola.marcar_conflicto("op-6").unwrap();
+    assert_eq!(
+        cola.todas()
+            .unwrap()
+            .into_iter()
+            .find(|op| op.id == "op-6")
+            .unwrap()
+            .estado,
+        EstadoCola::Conflicto
+    );
+}
+
+#[test]
+fn rechaza_transiciones_que_no_estan_en_el_modelo() {
+    let cola = ColaLocal::en_memoria().unwrap();
+    cola.encolar(&operacion("op-7", "clave-7")).unwrap();
+
+    assert!(matches!(
+        cola.marcar_sincronizado("op-7", "2026-11-23T10:01:00Z"),
+        Err(ErrorCola::TransicionInvalida(_, _))
+    ));
+    assert!(matches!(
+        cola.marcar_conflicto("op-7"),
+        Err(ErrorCola::TransicionInvalida(_, _))
+    ));
+
+    cola.marcar_enviando("op-7").unwrap();
+    assert!(matches!(
+        cola.marcar_enviando("op-7"),
+        Err(ErrorCola::TransicionInvalida(_, _))
+    ));
+    cola.marcar_sincronizado("op-7", "2026-11-23T10:01:00Z")
+        .unwrap();
+
+    // La operación ya sincronizada no puede volver a enviarse ni a la cola.
+    assert!(matches!(
+        cola.marcar_enviando("op-7"),
+        Err(ErrorCola::TransicionInvalida(_, _))
+    ));
+    assert!(matches!(
+        cola.marcar_en_cola("op-7"),
+        Err(ErrorCola::TransicionInvalida(_, _))
+    ));
+    assert_eq!(
+        cola.todas().unwrap()[0].estado,
+        EstadoCola::Sincronizado,
+        "una transición rechazada no debe alterar el estado"
+    );
 }
 
 #[test]

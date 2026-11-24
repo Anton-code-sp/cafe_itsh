@@ -59,7 +59,7 @@ pub struct OperacionCola {
 }
 
 /// Errores de la cola local, siempre en español y sin detalles internos.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum ErrorCola {
     #[error("no se pudo abrir la base local: {0}")]
     Abrir(String),
@@ -75,8 +75,23 @@ pub enum ErrorCola {
     TipoInvalido(String),
     #[error("el estado {0} no es válido")]
     EstadoInvalido(String),
+    #[error("transición inválida: de {0} a {1}")]
+    TransicionInvalida(String, String),
     #[error("la hora {0} no tiene formato ISO")]
     HoraInvalida(String),
+}
+
+/// Transiciones permitidas por `data-model.md`:
+/// `en_cola → enviando → sincronizado`, y ante fallo o conflicto
+/// `enviando → en_cola` o `enviando → conflicto`.
+pub fn transicion_valida(desde: EstadoCola, hacia: EstadoCola) -> bool {
+    matches!(
+        (desde, hacia),
+        (EstadoCola::EnCola, EstadoCola::Enviando)
+            | (EstadoCola::Enviando, EstadoCola::Sincronizado)
+            | (EstadoCola::Enviando, EstadoCola::EnCola)
+            | (EstadoCola::Enviando, EstadoCola::Conflicto)
+    )
 }
 
 /// Valida que la hora pueda compararse y mostrarse como ISO 8601.
@@ -208,18 +223,23 @@ impl ColaLocal {
     }
 
     /// Regresa la operación a `en_cola` y aumenta el número de intentos.
+    /// Sólo es válido desde `enviando`, según el modelo de datos.
     pub fn marcar_en_cola(&self, id: &str) -> Result<(), ErrorCola> {
+        self.validar_transicion(id, EstadoCola::EnCola)?;
         let cambiadas = self
             .conexion
             .execute(
                 "UPDATE cola_local
                  SET estado = 'en_cola', intentos = intentos + 1
-                 WHERE id = ?1",
+                 WHERE id = ?1 AND estado = 'enviando'",
                 params![id],
             )
             .map_err(|e| ErrorCola::Guardar(e.to_string()))?;
         if cambiadas == 0 {
-            return Err(ErrorCola::NoExiste(id.to_string()));
+            return Err(ErrorCola::TransicionInvalida(
+                "enviando".to_string(),
+                "en_cola".to_string(),
+            ));
         }
         Ok(())
     }
@@ -253,6 +273,8 @@ impl ColaLocal {
         estado: &str,
         sincronizado_en: Option<&str>,
     ) -> Result<(), ErrorCola> {
+        let destino = EstadoCola::desde_str(estado)?;
+        self.validar_transicion(id, destino)?;
         let cambiadas = self
             .conexion
             .execute(
@@ -266,6 +288,29 @@ impl ColaLocal {
             return Err(ErrorCola::NoExiste(id.to_string()));
         }
         Ok(())
+    }
+
+    /// Estado actual de una operación y comprobación de la transición.
+    fn validar_transicion(&self, id: &str, destino: EstadoCola) -> Result<(), ErrorCola> {
+        let actual: Option<String> = self
+            .conexion
+            .query_row(
+                "SELECT estado FROM cola_local WHERE id = ?1",
+                params![id],
+                |fila| fila.get(0),
+            )
+            .optional()
+            .map_err(|e| ErrorCola::Consultar(e.to_string()))?;
+        let actual = actual.ok_or_else(|| ErrorCola::NoExiste(id.to_string()))?;
+        let actual = EstadoCola::desde_str(&actual)?;
+        if transicion_valida(actual, destino) {
+            Ok(())
+        } else {
+            Err(ErrorCola::TransicionInvalida(
+                actual.as_str().to_string(),
+                destino.as_str().to_string(),
+            ))
+        }
     }
 }
 

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use chrono::Utc;
 use desktop::queue::{ColaLocal, EstadoCola, OperacionCola};
 use desktop::session::{EstadoSesion, SesionLocal};
-use desktop::sync::{sincronizar_cola, ClienteRender, ConfigReintento, ResumenSync};
+use desktop::sync::{en_linea, sincronizar_cola, ClienteRender, ConfigReintento, ResumenSync};
 use desktop::websocket::{self, CanalEventos, EventoWebSocket, TipoEvento};
 use tauri::{Manager, State};
 use uuid::Uuid;
@@ -119,10 +119,30 @@ fn iniciar_sesion(
     Ok(sesion)
 }
 
+/// Obtiene el JWT de una sesión vigente; nunca se usa un token vencido.
+fn sesion_autorizada(estado: &EstadoApp) -> Result<SesionLocal, String> {
+    let guarda = estado.sesion.0.lock().map_err(|e| e.to_string())?;
+    let sesion = guarda
+        .as_ref()
+        .ok_or_else(|| "Inicia sesión antes de sincronizar".to_string())?;
+    sesion
+        .token_autorizado(&ahora_iso())
+        .map_err(|e| e.to_string())?;
+    Ok(sesion.clone())
+}
+
 #[tauri::command]
 fn sesion_actual(estado: State<'_, EstadoApp>) -> Result<Option<SesionLocal>, String> {
     let guarda = estado.sesion.0.lock().map_err(|e| e.to_string())?;
-    Ok(guarda.clone())
+    match guarda.as_ref() {
+        None => Ok(None),
+        Some(sesion) => {
+            sesion
+                .token_autorizado(&ahora_iso())
+                .map_err(|e| e.to_string())?;
+            Ok(Some(sesion.clone()))
+        }
+    }
 }
 
 /// Estado del servidor local para que los clientes sepan dónde conectarse.
@@ -137,14 +157,7 @@ fn estado_websocket(estado: State<'_, EstadoApp>) -> serde_json::Value {
 
 #[tauri::command]
 async fn sincronizar(estado: State<'_, EstadoApp>) -> Result<ResumenSync, String> {
-    let token = {
-        let guarda = estado.sesion.0.lock().map_err(|e| e.to_string())?;
-        guarda
-            .as_ref()
-            .ok_or_else(|| "Inicia sesión antes de sincronizar".to_string())?
-            .token
-            .clone()
-    };
+    let token = sesion_autorizada(&estado)?.token;
     let url = env::var("API_URL")
         .map_err(|_| "Falta la URL de la API de Render en la configuración".to_string())?;
     let cliente = ClienteRender::nuevo(url, token).map_err(|e| e.to_string())?;
@@ -163,7 +176,7 @@ async fn sincronizar(estado: State<'_, EstadoApp>) -> Result<ResumenSync, String
         &estado.eventos,
         TipoEvento::ConexionCambiada,
         None,
-        serde_json::json!({ "en_linea": resumen.fallidas == 0 }),
+        serde_json::json!({ "en_linea": en_linea(&resumen) }),
     );
 
     Ok(resumen)

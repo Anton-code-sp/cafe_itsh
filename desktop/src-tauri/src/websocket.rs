@@ -3,16 +3,16 @@
 //! El enlace usa la interfaz privada de la máquina anfitriona, nunca `0.0.0.0`:
 //! el token local compartido no debe exponerse fuera de la red de la cafetería.
 
-use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, SocketAddr};
 
 use axum::extract::ws::{Message, WebSocket};
-use axum::extract::{Query, State, WebSocketUpgrade};
-use axum::http::StatusCode;
+use axum::extract::{State, WebSocketUpgrade};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::Router;
 use serde::{Deserialize, Serialize};
-use tokio::sync::broadcast;
+use tokio::sync::broadcast::{self, error::RecvError};
 
 /// Los cuatro eventos que el anfitrión puede difundir.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +82,17 @@ impl CanalEventos {
     }
 }
 
+/// Cabecera que transporta el token local. Nunca se acepta en la URL:
+/// las cadenas de consulta quedan en registros e historiales.
+pub const CABECERA_TOKEN: &str = "x-token-local";
+
+/// Extrae el token de la cabecera `X-Token-Local`.
+pub fn token_de_cabeceras(cabeceras: &HeaderMap) -> Option<&str> {
+    cabeceras
+        .get(CABECERA_TOKEN)
+        .and_then(|valor| valor.to_str().ok())
+}
+
 /// Compara el token recibido con el token local compartido.
 /// Un token esperado vacío nunca autoriza: evita abrir el WS sin configurar.
 pub fn verificar_token(recibido: Option<&str>, esperado: &str) -> bool {
@@ -102,35 +113,34 @@ pub fn es_ip_lan(ip: IpAddr) -> bool {
     }
 }
 
-/// Descubre la IP de la interfaz por la que saldría el tráfico local.
+/// Nombres de adaptadores que no son la red física de la cafetería.
+fn es_adaptador_virtual(nombre: &str) -> bool {
+    let nombre = nombre.to_ascii_lowercase();
+    ["vpn", "tap", "tun", "wg", "virtual", "hyper-v"]
+        .iter()
+        .any(|fragmento| nombre.contains(fragmento))
+}
+
+/// Elige de forma determinista una IP privada entre las interfaces dadas.
 ///
-/// Conectar un socket UDP no envía paquetes: sólo pide al sistema operativo
-/// que elija la interfaz de salida, y así obtenemos su dirección sin enumerar
-/// adaptadores ni depender de crate adicional.
-fn ip_de_salida() -> Option<IpAddr> {
-    for destino in ["8.8.8.8:80", "[2001:4860:4860::8888]:80"] {
-        let direccion: SocketAddr = destino.parse().ok()?;
-        let enchufe = UdpSocket::bind(if direccion.is_ipv4() {
-            "0.0.0.0:0"
-        } else {
-            "[::]:0"
-        })
-        .ok()?;
-        if enchufe.connect(direccion).is_ok() {
-            if let Ok(local) = enchufe.local_addr() {
-                return Some(local.ip());
-            }
-        }
-    }
-    None
+/// Se ordenan las candidatas para que el resultado no dependa del orden en que
+/// el sistema operativo enumere los adaptadores.
+pub fn elegir_ip_lan<'a>(interfaces: impl IntoIterator<Item = (&'a str, IpAddr)>) -> Option<IpAddr> {
+    let mut candidatas: Vec<IpAddr> = interfaces
+        .into_iter()
+        .filter(|(nombre, ip)| !es_adaptador_virtual(nombre) && es_ip_lan(*ip))
+        .map(|(_, ip)| ip)
+        .collect();
+    candidatas.sort();
+    candidatas.into_iter().next()
 }
 
 /// Dirección de enlace del servidor: nunca `0.0.0.0` ni loopback.
 pub fn direccion_lan(puerto: u16) -> Result<SocketAddr, ErrorWebSocket> {
-    let ip = ip_de_salida().ok_or(ErrorWebSocket::SinInterfazLocal)?;
-    if !es_ip_lan(ip) {
-        return Err(ErrorWebSocket::SinInterfazLocal);
-    }
+    let interfaces = if_addrs::get_if_addrs()
+        .map_err(|e| ErrorWebSocket::Enlazar(format!("no se pudieron listar las interfaces: {e}")))?;
+    let ip = elegir_ip_lan(interfaces.iter().map(|interfaz| (interfaz.name.as_str(), interfaz.ip())))
+        .ok_or(ErrorWebSocket::SinInterfazLocal)?;
     Ok(SocketAddr::new(ip, puerto))
 }
 
@@ -138,11 +148,6 @@ pub fn direccion_lan(puerto: u16) -> Result<SocketAddr, ErrorWebSocket> {
 struct EstadoWs {
     canal: CanalEventos,
     token: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct Consulta {
-    token: Option<String>,
 }
 
 /// Enrutador del servidor local; se prueba sin abrir un puerto real.
@@ -154,8 +159,8 @@ pub fn router(canal: CanalEventos, token: String) -> Router {
         .with_state(estado)
 }
 
-async fn estado_handler(State(estado): State<EstadoWs>, Query(consulta): Query<Consulta>) -> StatusCode {
-    if verificar_token(consulta.token.as_deref(), &estado.token) {
+async fn estado_handler(State(estado): State<EstadoWs>, cabeceras: HeaderMap) -> StatusCode {
+    if verificar_token(token_de_cabeceras(&cabeceras), &estado.token) {
         StatusCode::OK
     } else {
         StatusCode::UNAUTHORIZED
@@ -165,13 +170,31 @@ async fn estado_handler(State(estado): State<EstadoWs>, Query(consulta): Query<C
 /// Devuelve los eventos pendientes y reenvía los cambios de estado de clientes.
 async fn ws_handler(
     State(estado): State<EstadoWs>,
-    Query(consulta): Query<Consulta>,
+    cabeceras: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Result<impl IntoResponse, StatusCode> {
-    if !verificar_token(consulta.token.as_deref(), &estado.token) {
+    if !verificar_token(token_de_cabeceras(&cabeceras), &estado.token) {
         return Err(StatusCode::UNAUTHORIZED);
     }
     Ok(upgrade.on_upgrade(move |socket| cliente(socket, estado.canal)))
+}
+
+/// Acción a tomar con el resultado de leer el canal de eventos.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccionEvento {
+    Enviar(String),
+    Reanudar,
+    Detener,
+}
+
+/// Un `Lagged` significa que el cliente se quedó atrás, no que debamos
+/// desconectarlo: se reanuda el stream desde el evento más reciente.
+pub fn accion_para(resultado: Result<String, RecvError>) -> AccionEvento {
+    match resultado {
+        Ok(texto) => AccionEvento::Enviar(texto),
+        Err(RecvError::Lagged(_)) => AccionEvento::Reanudar,
+        Err(RecvError::Closed) => AccionEvento::Detener,
+    }
 }
 
 async fn cliente(mut socket: WebSocket, canal: CanalEventos) {
@@ -179,13 +202,14 @@ async fn cliente(mut socket: WebSocket, canal: CanalEventos) {
     loop {
         tokio::select! {
             mensaje = receptor.recv() => {
-                match mensaje {
-                    Ok(texto) => {
+                match accion_para(mensaje) {
+                    AccionEvento::Enviar(texto) => {
                         if socket.send(Message::Text(texto.into())).await.is_err() {
                             break;
                         }
                     }
-                    Err(_) => break,
+                    AccionEvento::Reanudar => continue,
+                    AccionEvento::Detener => break,
                 }
             }
             entrada = socket.recv() => {

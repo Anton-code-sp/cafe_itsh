@@ -58,7 +58,31 @@ fn config() -> ConfigReintento {
     }
 }
 
-async fn ejecutar(cliente: ClienteFalso) -> (Arc<Mutex<ColaLocal>>, ResumenSync) {
+/// Cliente que devuelve una respuesta distinta en cada llamada.
+struct ClientePorPasos {
+    pasos: Vec<Result<RespuestaApi, ErrorSync>>,
+    llamadas: Arc<Mutex<usize>>,
+}
+
+impl ClienteApi for ClientePorPasos {
+    async fn enviar(
+        &self,
+        _tipo: &str,
+        _clave_idempotencia: &str,
+        _payload: &str,
+    ) -> Result<RespuestaApi, ErrorSync> {
+        let mut contador = self.llamadas.lock().unwrap();
+        let indice = *contador;
+        *contador += 1;
+        drop(contador);
+        match self.pasos.get(indice) {
+            Some(paso) => paso.clone(),
+            None => Ok(RespuestaApi::Creado("PED-1".to_string())),
+        }
+    }
+}
+
+async fn ejecutar<C: ClienteApi>(cliente: C) -> (Arc<Mutex<ColaLocal>>, ResumenSync) {
     let cola = Arc::new(Mutex::new(ColaLocal::en_memoria().unwrap()));
     cola.lock().unwrap().encolar(&operacion()).unwrap();
     let resumen = desktop::sync::sincronizar_cola(&cola, &cliente, &config())
@@ -83,8 +107,10 @@ async fn reintenta_y_marca_sincronizado_con_la_misma_clave() {
             .lock()
             .unwrap()
             .iter()
-            .all(|llamada| llamada.clave == "clave-idempotente"),
-        "todos los reintentos llevan la misma clave de idempotencia"
+            .all(|llamada| {
+                llamada.clave == "clave-idempotente" && llamada.tipo == "pedido_mostrador"
+            }),
+        "todos los reintentos llevan la misma clave de idempotencia y tipo"
     );
 
     let guardada = &cola.lock().unwrap().todas().unwrap()[0];
@@ -139,6 +165,108 @@ async fn si_se_agotan_los_intentos_la_operacion_vuelve_a_la_cola() {
     assert_eq!(guardada.estado, EstadoCola::EnCola);
     assert_eq!(guardada.intentos, 4, "un intento por cada reintento configurado");
     assert_eq!(resumen.fallidas, 1);
+}
+
+#[tokio::test]
+async fn un_500_se_reintenta_y_nunca_se_marca_como_conflicto() {
+    let llamadas = Arc::new(Mutex::new(0));
+    let cliente = ClientePorPasos {
+        pasos: vec![
+            Err(ErrorSync::Api(500, "falló el servidor".to_string())),
+            Err(ErrorSync::Api(503, "no disponible".to_string())),
+        ],
+        llamadas: llamadas.clone(),
+    };
+
+    let (cola, resumen) = ejecutar(cliente).await;
+    assert_eq!(*llamadas.lock().unwrap(), 3, "dos 5xx y un éxito");
+    let guardada = &cola.lock().unwrap().todas().unwrap()[0];
+    assert_eq!(guardada.estado, EstadoCola::Sincronizado);
+    assert_eq!(guardada.intentos, 2);
+    assert_eq!(resumen.conflictos, 0);
+    assert_eq!(resumen.enviadas, 1);
+}
+
+#[tokio::test]
+async fn un_500_persistente_vuelve_a_la_cola_para_reintentarse_despues() {
+    let cliente = ClientePorPasos {
+        pasos: vec![Err(ErrorSync::Api(500, "falló".to_string())); 4],
+        llamadas: Arc::new(Mutex::new(0)),
+    };
+
+    let (cola, resumen) = ejecutar(cliente).await;
+    let guardada = &cola.lock().unwrap().todas().unwrap()[0];
+    assert_eq!(guardada.estado, EstadoCola::EnCola);
+    assert_eq!(guardada.intentos, 4);
+    assert_eq!(resumen.fallidas, 1);
+    assert_eq!(resumen.conflictos, 0, "un 5xx no es un conflicto");
+}
+
+#[tokio::test]
+async fn solo_un_409_marca_conflicto() {
+    let llamadas = Arc::new(Mutex::new(0));
+    let cliente = ClientePorPasos {
+        pasos: vec![Err(ErrorSync::Api(409, "folio cambiado".to_string()))],
+        llamadas: llamadas.clone(),
+    };
+    let (cola, resumen) = ejecutar(cliente).await;
+    assert_eq!(*llamadas.lock().unwrap(), 1);
+    assert_eq!(cola.lock().unwrap().todas().unwrap()[0].estado, EstadoCola::Conflicto);
+    assert_eq!(resumen.conflictos, 1);
+
+    // Un 400 no es conflicto: vuelve a la cola y no se reintenta en esta pasada.
+    let llamadas = Arc::new(Mutex::new(0));
+    let cliente = ClientePorPasos {
+        pasos: vec![Err(ErrorSync::Api(400, "cabecera inválida".to_string()))],
+        llamadas: llamadas.clone(),
+    };
+    let (cola, resumen) = ejecutar(cliente).await;
+    assert_eq!(*llamadas.lock().unwrap(), 1);
+    assert_eq!(cola.lock().unwrap().todas().unwrap()[0].estado, EstadoCola::EnCola);
+    assert_eq!(resumen.conflictos, 0);
+    assert_eq!(resumen.fallidas, 1);
+}
+
+#[tokio::test]
+async fn un_mutex_envenenado_no_deja_la_operacion_en_enviando() {
+    let cola = Arc::new(Mutex::new(ColaLocal::en_memoria().unwrap()));
+    cola.lock().unwrap().encolar(&operacion()).unwrap();
+
+    let otra = cola.clone();
+    let _ = std::panic::catch_unwind(move || {
+        let _guarda = otra.lock().unwrap();
+        panic!("pánico simulado en otro hilo");
+    });
+
+    let cliente = ClienteFalso {
+        fallos: 0,
+        respuesta: RespuestaApi::Creado("PED-3".to_string()),
+        llamadas: Arc::new(Mutex::new(Vec::new())),
+    };
+    let resumen = desktop::sync::sincronizar_cola(&cola, &cliente, &config())
+        .await
+        .expect("el mutex envenenado debe recuperarse");
+
+    let guarda = cola.lock().unwrap_or_else(|envenenado| envenenado.into_inner());
+    assert_eq!(guarda.todas().unwrap()[0].estado, EstadoCola::Sincronizado);
+    assert_eq!(resumen.enviadas, 1);
+}
+
+#[test]
+fn no_se_anuncia_en_linea_si_hay_conflictos_o_fallos() {
+    assert!(desktop::sync::en_linea(&ResumenSync::default()));
+    assert!(!desktop::sync::en_linea(&ResumenSync {
+        conflictos: 1,
+        ..ResumenSync::default()
+    }));
+    assert!(!desktop::sync::en_linea(&ResumenSync {
+        fallidas: 1,
+        ..ResumenSync::default()
+    }));
+    assert!(desktop::sync::en_linea(&ResumenSync {
+        duplicados: 1,
+        ..ResumenSync::default()
+    }));
 }
 
 #[test]
