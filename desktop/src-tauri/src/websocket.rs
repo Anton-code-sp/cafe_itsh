@@ -59,6 +59,8 @@ pub enum ErrorWebSocket {
     Enlazar(String),
     #[error("el evento no se pudo serializar: {0}")]
     Serializar(String),
+    #[error("el token local debe tener al menos 16 caracteres y sin espacios")]
+    TokenDebil,
 }
 
 /// Canal en memoria que reparte cada evento a los clientes suscritos.
@@ -179,6 +181,18 @@ pub fn token_de_peticion(cabeceras: &HeaderMap) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Compara dos secretos recorriendo siempre la misma longitud: no revela
+/// cuántos caracteres coincidieron ni corta en el primer byte distinto.
+fn iguales_en_tiempo_constante(recibido: &[u8], esperado: &[u8]) -> bool {
+    let mut diferencia = recibido.len() ^ esperado.len();
+    for indice in 0..esperado.len() {
+        // `get` evita indexar fuera de rango si las longitudes no coinciden.
+        let byte = recibido.get(indice).copied().unwrap_or(0);
+        diferencia |= (byte ^ esperado[indice]) as usize;
+    }
+    diferencia == 0
+}
+
 /// Compara el token recibido con el token local compartido.
 /// Un token esperado vacío nunca autoriza: evita abrir el WS sin configurar.
 pub fn verificar_token(recibido: Option<&str>, esperado: &str) -> bool {
@@ -186,9 +200,18 @@ pub fn verificar_token(recibido: Option<&str>, esperado: &str) -> bool {
         return false;
     }
     match recibido {
-        Some(valor) => valor == esperado,
+        Some(valor) => iguales_en_tiempo_constante(valor.as_bytes(), esperado.as_bytes()),
         None => false,
     }
+}
+
+/// Longitud mínima del token local: un secreto corto se adivina en la LAN.
+pub const LONGITUD_MINIMA_TOKEN: usize = 16;
+
+/// Valida el token antes de abrir el puerto. Los subprotocolos WebSocket no
+/// admiten espacios ni caracteres de control, así que tampoco se aceptan aquí.
+pub fn token_suficiente(token: &str) -> bool {
+    token.len() >= LONGITUD_MINIMA_TOKEN && token.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 /// Sólo direcciones privadas de la red de la cafetería.
@@ -345,6 +368,11 @@ pub async fn iniciar_servidor(
     token: String,
     puerto: u16,
 ) -> Result<(), ErrorWebSocket> {
+    // El enlace no se abre si el token es trivial: mejor fallar que exponer
+    // un WS local protegido por una clave adivinable (T047).
+    if !token_suficiente(&token) {
+        return Err(ErrorWebSocket::TokenDebil);
+    }
     let direccion = direccion_lan(puerto)?;
     let listener = tokio::net::TcpListener::bind(direccion)
         .await

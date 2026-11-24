@@ -50,6 +50,41 @@ fn valida_el_token_local_compartido() {
 }
 
 #[test]
+fn exige_un_token_local_largo_y_sin_espacios() {
+    use desktop::websocket::{token_suficiente, LONGITUD_MINIMA_TOKEN};
+
+    assert!(LONGITUD_MINIMA_TOKEN >= 16);
+    assert!(token_suficiente("token-local-secreto-y-largo"));
+    assert!(!token_suficiente("corto"));
+    assert!(!token_suficiente(""));
+    assert!(!token_suficiente("token con espacios y largo"));
+    assert!(!token_suficiente("token-con-salto\n-y-largo"));
+}
+
+#[test]
+fn una_coincidencia_parcial_o_longitud_distinta_no_autoriza() {
+    assert!(!verificar_token(
+        Some("token-local-secreto-X"),
+        "token-local-secreto-Y"
+    ));
+    assert!(!verificar_token(
+        Some("token-local-secreto"),
+        "token-local-secreto-y-largo"
+    ));
+    assert!(verificar_token(
+        Some("token-local-secreto-y-largo"),
+        "token-local-secreto-y-largo"
+    ));
+}
+
+#[tokio::test]
+async fn el_servidor_rechaza_un_token_debil_antes_de_enlazar() {
+    let resultado =
+        desktop::websocket::iniciar_servidor(CanalEventos::nuevo(), "corto".to_string(), 3030).await;
+    assert!(matches!(resultado, Err(ErrorWebSocket::TokenDebil)));
+}
+
+#[test]
 fn el_token_se_lee_de_la_cabecera_y_nunca_de_la_url() {
     let mut cabeceras = axum::http::HeaderMap::new();
     cabeceras.insert(CABECERA_TOKEN, "token-secreto".parse().unwrap());
