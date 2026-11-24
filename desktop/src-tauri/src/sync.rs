@@ -1,0 +1,277 @@
+//! Envío de la cola local a la API de Render con clave de idempotencia.
+//!
+//! Cada operación se envía con la misma `X-Idempotency-Key` en todos sus
+//! reintentos. Así, si la caída ocurre después de que la API guardó el pedido,
+//! el reintento devuelve el pedido existente en vez de crear otro.
+
+use std::sync::{Arc, Mutex};
+
+use chrono::Utc;
+use reqwest::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::time::{sleep, Duration};
+
+use crate::queue::{ColaLocal, ErrorCola, OperacionCola, TIPOS_VALIDOS};
+
+/// Configuración del retroceso exponencial entre reintentos.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigReintento {
+    pub intentos: usize,
+    pub base_ms: u64,
+}
+
+impl Default for ConfigReintento {
+    fn default() -> Self {
+        Self {
+            intentos: 3,
+            base_ms: 500,
+        }
+    }
+}
+
+/// Resultado de un envío, tal como lo entiende la cola local.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RespuestaApi {
+    Creado(String),
+    Duplicado(String),
+    Conflicto(String),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ErrorSync {
+    #[error("error de red: {0}")]
+    Red(String),
+    #[error("la API devolvió {0}: {1}")]
+    Api(u16, String),
+    #[error("la cola local falló: {0}")]
+    Cola(#[from] ErrorCola),
+    #[error("la configuración de la API está incompleta: {0}")]
+    Configuracion(String),
+}
+
+/// Transporte inyectable para probar reintentos sin internet.
+#[allow(async_fn_in_trait)]
+pub trait ClienteApi: Send + Sync {
+    async fn enviar(
+        &self,
+        tipo: &str,
+        clave_idempotencia: &str,
+        payload: &str,
+    ) -> Result<RespuestaApi, ErrorSync>;
+}
+
+/// Resumen de una pasada de sincronización.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ResumenSync {
+    pub enviadas: usize,
+    pub duplicados: usize,
+    pub conflictos: usize,
+    pub fallidas: usize,
+}
+
+/// Envía todas las operaciones `en_cola`, con reintento ante fallo de red.
+///
+/// Devuelve un resumen: una operación conflictiva o fallida no detiene a las
+/// demás, para que la captura local siga funcionando sin interrupciones.
+pub async fn sincronizar_cola<C: ClienteApi>(
+    cola: &Arc<Mutex<ColaLocal>>,
+    cliente: &C,
+    config: &ConfigReintento,
+) -> Result<ResumenSync, ErrorSync> {
+    let mut resumen = ResumenSync::default();
+    let total_intentos = config.intentos.max(1);
+
+    // Instantánea: una operación que agota sus reintentos vuelve a `en_cola`,
+    // pero no debe reprocesarse en la misma pasada (si no, nunca termina).
+    let pendientes: Vec<OperacionCola> = {
+        let guarda = cola.lock().map_err(|e| ErrorSync::Cola(ErrorCola::Consultar(e.to_string())))?;
+        guarda
+            .todas()?
+            .into_iter()
+            .filter(|operacion| operacion.estado == crate::queue::EstadoCola::EnCola)
+            .collect()
+    };
+
+    for operacion in &pendientes {
+        sincronizar_una(cola, cliente, config, total_intentos, operacion, &mut resumen).await?;
+    }
+
+    Ok(resumen)
+}
+
+/// Sincroniza una operación y actualiza su estado final en la cola.
+async fn sincronizar_una<C: ClienteApi>(
+    cola: &Arc<Mutex<ColaLocal>>,
+    cliente: &C,
+    config: &ConfigReintento,
+    total_intentos: usize,
+    operacion: &OperacionCola,
+    resumen: &mut ResumenSync,
+) -> Result<(), ErrorSync> {
+    let id = &operacion.id;
+    {
+        let guarda = cola.lock().map_err(|e| ErrorSync::Cola(ErrorCola::Guardar(e.to_string())))?;
+        guarda.marcar_enviando(id)?;
+    }
+
+    for intento in 0..total_intentos {
+        match cliente
+            .enviar(&operacion.tipo, &operacion.clave_idempotencia, &operacion.payload)
+            .await
+        {
+            Ok(RespuestaApi::Creado(_)) => {
+                guardar_sincronizado(cola, id)?;
+                resumen.enviadas += 1;
+                return Ok(());
+            }
+            Ok(RespuestaApi::Duplicado(_)) => {
+                guardar_sincronizado(cola, id)?;
+                resumen.duplicados += 1;
+                return Ok(());
+            }
+            Ok(RespuestaApi::Conflicto(_)) => {
+                let guarda = cola.lock().map_err(|e| ErrorSync::Cola(ErrorCola::Guardar(e.to_string())))?;
+                guarda.marcar_conflicto(id)?;
+                resumen.conflictos += 1;
+                return Ok(());
+            }
+            Err(ErrorSync::Red(_)) => {
+                {
+                    let guarda = cola.lock().map_err(|e| ErrorSync::Cola(ErrorCola::Guardar(e.to_string())))?;
+                    guarda.marcar_en_cola(id)?;
+                }
+                if intento + 1 == total_intentos {
+                    resumen.fallidas += 1;
+                    return Ok(());
+                }
+                // Retroceso exponencial: 500 ms, 1 s, 2 s… configurables en pruebas.
+                let espera = config
+                    .base_ms
+                    .saturating_mul(1u64 << intento.min(10));
+                sleep(Duration::from_millis(espera)).await;
+            }
+            Err(_otro) => {
+                // Un error de validación no se reintenta: se marca como conflicto
+                // para que la persona revise la operación sin perderla.
+                let guarda = cola.lock().map_err(|e| ErrorSync::Cola(ErrorCola::Guardar(e.to_string())))?;
+                guarda.marcar_conflicto(id)?;
+                resumen.conflictos += 1;
+                return Ok(());
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Guarda la hora ISO en que la API confirmó la operación.
+fn guardar_sincronizado(cola: &Arc<Mutex<ColaLocal>>, id: &str) -> Result<(), ErrorSync> {
+    let cuando = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let guarda = cola.lock().map_err(|e| ErrorSync::Cola(ErrorCola::Guardar(e.to_string())))?;
+    guarda.marcar_sincronizado(id, &cuando)?;
+    Ok(())
+}
+
+/// Cliente HTTP real contra la API desplegada en Render.
+pub struct ClienteRender {
+    base_url: String,
+    token: String,
+    http: reqwest::Client,
+}
+
+impl ClienteRender {
+    /// La URL y el JWT llegan desde variables de entorno, nunca del código.
+    pub fn nuevo(base_url: String, token: String) -> Result<Self, ErrorSync> {
+        if base_url.trim().is_empty() {
+            return Err(ErrorSync::Configuracion(
+                "falta la URL de la API de Render".to_string(),
+            ));
+        }
+        if token.trim().is_empty() {
+            return Err(ErrorSync::Configuracion(
+                "falta el token de la sesión local".to_string(),
+            ));
+        }
+        let http = reqwest::Client::builder()
+            .build()
+            .map_err(|e| ErrorSync::Configuracion(e.to_string()))?;
+        Ok(Self {
+            base_url,
+            token,
+            http,
+        })
+    }
+
+    /// Ruta de la API según el tipo y los datos de la operación encolada.
+    pub fn ruta_para(&self, tipo: &str, payload: &str) -> Result<String, ErrorSync> {
+        if !TIPOS_VALIDOS.contains(&tipo) {
+            return Err(ErrorSync::Cola(ErrorCola::TipoInvalido(tipo.to_string())));
+        }
+        match tipo {
+            "pedido_mostrador" => Ok("/api/counter/orders".to_string()),
+            "cambio_estado" => {
+                let datos: Value = serde_json::from_str(payload)
+                    .map_err(|e| ErrorSync::Api(400, format!("cuerpo inválido: {e}")))?;
+                let pedido = datos
+                    .get("pedidoId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| ErrorSync::Api(400, "falta pedidoId".to_string()))?;
+                let accion = datos
+                    .get("accion")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| ErrorSync::Api(400, "falta accion".to_string()))?;
+                let (area, sufijo) = match accion {
+                    "start" => ("kitchen", "start"),
+                    "ready" => ("kitchen", "ready"),
+                    "deliver" => ("counter", "deliver"),
+                    "cancel" => ("counter", "cancel"),
+                    otra => return Err(ErrorSync::Api(400, format!("acción inválida: {otra}"))),
+                };
+                Ok(format!("/api/{area}/orders/{pedido}/{sufijo}"))
+            }
+            // Los cambios de menú usan el endpoint del administrador; T037
+            // añadirá el detalle de conflicto por platillo.
+            _ => Ok("/api/admin/menu".to_string()),
+        }
+    }
+}
+
+impl ClienteApi for ClienteRender {
+    async fn enviar(
+        &self,
+        tipo: &str,
+        clave_idempotencia: &str,
+        payload: &str,
+    ) -> Result<RespuestaApi, ErrorSync> {
+        let ruta = self.ruta_para(tipo, payload)?;
+        let url = format!(
+            "{}/{}",
+            self.base_url.trim_end_matches('/'),
+            ruta.trim_start_matches('/')
+        );
+        let respuesta = self
+            .http
+            .post(url)
+            .header("X-Idempotency-Key", clave_idempotencia)
+            .header("Authorization", format!("Bearer {}", self.token))
+            .header("Content-Type", "application/json")
+            .body(payload.to_string())
+            .send()
+            .await
+            .map_err(|e| ErrorSync::Red(e.to_string()))?;
+
+        let estado = respuesta.status();
+        let cuerpo = respuesta
+            .text()
+            .await
+            .map_err(|e| ErrorSync::Red(e.to_string()))?;
+
+        match estado {
+            StatusCode::CREATED => Ok(RespuestaApi::Creado(cuerpo)),
+            StatusCode::OK => Ok(RespuestaApi::Duplicado(cuerpo)),
+            StatusCode::CONFLICT => Ok(RespuestaApi::Conflicto(cuerpo)),
+            _ => Err(ErrorSync::Api(estado.as_u16(), cuerpo)),
+        }
+    }
+}
