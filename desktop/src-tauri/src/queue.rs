@@ -1,0 +1,287 @@
+//! Cola local de operaciones pendientes (esquema `ColaLocal` del modelo de datos).
+//!
+//! Un único archivo SQLite en la máquina anfitriona es la fuente de verdad
+//! compartida; cada operación lleva su clave de idempotencia para que el
+//! reintento contra la API nunca duplique un pedido.
+
+use std::path::Path;
+
+use chrono::DateTime;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+/// Tipos de operación admitidos por la cola.
+pub const TIPOS_VALIDOS: [&str; 3] = ["pedido_mostrador", "cambio_estado", "cambio_menu"];
+
+/// Estados permitidos de una operación en la cola.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EstadoCola {
+    EnCola,
+    Enviando,
+    Sincronizado,
+    Conflicto,
+}
+
+impl EstadoCola {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            EstadoCola::EnCola => "en_cola",
+            EstadoCola::Enviando => "enviando",
+            EstadoCola::Sincronizado => "sincronizado",
+            EstadoCola::Conflicto => "conflicto",
+        }
+    }
+
+    /// Convierte el valor guardado en SQLite al tipo Rust.
+    pub fn desde_str(valor: &str) -> Result<Self, ErrorCola> {
+        match valor {
+            "en_cola" => Ok(EstadoCola::EnCola),
+            "enviando" => Ok(EstadoCola::Enviando),
+            "sincronizado" => Ok(EstadoCola::Sincronizado),
+            "conflicto" => Ok(EstadoCola::Conflicto),
+            otro => Err(ErrorCola::EstadoInvalido(otro.to_string())),
+        }
+    }
+}
+
+/// Una operación pendiente de enviar a la API.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperacionCola {
+    pub id: String,
+    pub clave_idempotencia: String,
+    pub tipo: String,
+    pub payload: String,
+    pub estado: EstadoCola,
+    pub intentos: i64,
+    pub creado_en: String,
+    pub sincronizado_en: Option<String>,
+}
+
+/// Errores de la cola local, siempre en español y sin detalles internos.
+#[derive(Debug, thiserror::Error)]
+pub enum ErrorCola {
+    #[error("no se pudo abrir la base local: {0}")]
+    Abrir(String),
+    #[error("no se pudo preparar la cola: {0}")]
+    Migrar(String),
+    #[error("no se pudo guardar la operación: {0}")]
+    Guardar(String),
+    #[error("no se pudo consultar la cola: {0}")]
+    Consultar(String),
+    #[error("la operación {0} no existe en la cola")]
+    NoExiste(String),
+    #[error("el tipo {0} no es válido; use pedido_mostrador, cambio_estado o cambio_menu")]
+    TipoInvalido(String),
+    #[error("el estado {0} no es válido")]
+    EstadoInvalido(String),
+    #[error("la hora {0} no tiene formato ISO")]
+    HoraInvalida(String),
+}
+
+/// Valida que la hora pueda compararse y mostrarse como ISO 8601.
+fn validar_hora(hora: &str) -> Result<(), ErrorCola> {
+    DateTime::parse_from_rfc3339(hora)
+        .map(|_| ())
+        .map_err(|_| ErrorCola::HoraInvalida(hora.to_string()))
+}
+
+/// Cola local respaldada por un único archivo SQLite.
+pub struct ColaLocal {
+    conexion: Connection,
+}
+
+impl ColaLocal {
+    /// Abre una base en memoria: útil para pruebas sin archivos ni red.
+    pub fn en_memoria() -> Result<Self, ErrorCola> {
+        let cola = Self {
+            conexion: Connection::open_in_memory().map_err(|e| ErrorCola::Abrir(e.to_string()))?,
+        };
+        cola.migrar()?;
+        Ok(cola)
+    }
+
+    /// Abre (o crea) el archivo de la cola compartida en la máquina anfitriona.
+    pub fn abrir(ruta: &Path) -> Result<Self, ErrorCola> {
+        if let Some(carpeta) = ruta.parent() {
+            std::fs::create_dir_all(carpeta)
+                .map_err(|e| ErrorCola::Abrir(e.to_string()))?;
+        }
+        let cola = Self {
+            conexion: Connection::open(ruta).map_err(|e| ErrorCola::Abrir(e.to_string()))?,
+        };
+        cola.migrar()?;
+        Ok(cola)
+    }
+
+    /// Crea la tabla de operaciones y sus índices si aún no existen.
+    pub fn migrar(&self) -> Result<(), ErrorCola> {
+        self.conexion
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS cola_local (
+                    id                 TEXT PRIMARY KEY NOT NULL,
+                    clave_idempotencia TEXT NOT NULL UNIQUE,
+                    tipo               TEXT NOT NULL,
+                    payload            TEXT NOT NULL,
+                    estado             TEXT NOT NULL CHECK (estado IN
+                        ('en_cola', 'enviando', 'sincronizado', 'conflicto')),
+                    intentos           INTEGER NOT NULL DEFAULT 0,
+                    creado_en          TEXT NOT NULL,
+                    sincronizado_en    TEXT
+                 );
+                 CREATE INDEX IF NOT EXISTS idx_cola_estado ON cola_local(estado);
+                 CREATE INDEX IF NOT EXISTS idx_cola_creado ON cola_local(creado_en);",
+            )
+            .map_err(|e| ErrorCola::Migrar(e.to_string()))
+    }
+
+    /// Inserta una operación nueva, validando tipo, hora y clave única.
+    pub fn encolar(&self, operacion: &OperacionCola) -> Result<(), ErrorCola> {
+        if !TIPOS_VALIDOS.contains(&operacion.tipo.as_str()) {
+            return Err(ErrorCola::TipoInvalido(operacion.tipo.clone()));
+        }
+        validar_hora(&operacion.creado_en)?;
+        let hora_sync = match &operacion.sincronizado_en {
+            Some(hora) => {
+                validar_hora(hora)?;
+                Some(hora.as_str())
+            }
+            None => None,
+        };
+
+        self.conexion
+            .execute(
+                "INSERT INTO cola_local
+                    (id, clave_idempotencia, tipo, payload, estado, intentos,
+                     creado_en, sincronizado_en)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    operacion.id,
+                    operacion.clave_idempotencia,
+                    operacion.tipo,
+                    operacion.payload,
+                    operacion.estado.as_str(),
+                    operacion.intentos,
+                    operacion.creado_en,
+                    hora_sync,
+                ],
+            )
+            .map(|_| ())
+            .map_err(|e| ErrorCola::Guardar(e.to_string()))
+    }
+
+    /// Devuelve la primera operación pendiente, si la hay.
+    pub fn siguiente_pendiente(&self) -> Result<Option<OperacionCola>, ErrorCola> {
+        self.conexion
+            .query_row(
+                "SELECT id, clave_idempotencia, tipo, payload, estado, intentos,
+                        creado_en, sincronizado_en
+                 FROM cola_local WHERE estado = 'en_cola'
+                 ORDER BY creado_en, id LIMIT 1",
+                [],
+                fila_a_operacion,
+            )
+            .optional()
+            .map_err(|e| ErrorCola::Consultar(e.to_string()))
+    }
+
+    /// Todas las operaciones, ordenadas por fecha de captura.
+    pub fn todas(&self) -> Result<Vec<OperacionCola>, ErrorCola> {
+        let mut sentencia = self
+            .conexion
+            .prepare(
+                "SELECT id, clave_idempotencia, tipo, payload, estado, intentos,
+                        creado_en, sincronizado_en
+                 FROM cola_local ORDER BY creado_en, id",
+            )
+            .map_err(|e| ErrorCola::Consultar(e.to_string()))?;
+        let filas = sentencia
+            .query_map([], fila_a_operacion)
+            .map_err(|e| ErrorCola::Consultar(e.to_string()))?;
+        filas.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| ErrorCola::Consultar(e.to_string()))
+    }
+
+    /// Pasa la operación a `enviando` antes de contactar a la API.
+    pub fn marcar_enviando(&self, id: &str) -> Result<(), ErrorCola> {
+        self.cambiar_estado(id, "enviando", None)
+    }
+
+    /// Regresa la operación a `en_cola` y aumenta el número de intentos.
+    pub fn marcar_en_cola(&self, id: &str) -> Result<(), ErrorCola> {
+        let cambiadas = self
+            .conexion
+            .execute(
+                "UPDATE cola_local
+                 SET estado = 'en_cola', intentos = intentos + 1
+                 WHERE id = ?1",
+                params![id],
+            )
+            .map_err(|e| ErrorCola::Guardar(e.to_string()))?;
+        if cambiadas == 0 {
+            return Err(ErrorCola::NoExiste(id.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Marca la operación como sincronizada con la hora de confirmación.
+    pub fn marcar_sincronizado(&self, id: &str, cuando: &str) -> Result<(), ErrorCola> {
+        validar_hora(cuando)?;
+        self.cambiar_estado(id, "sincronizado", Some(cuando))
+    }
+
+    /// Marca la operación en conflicto para mostrar la diferencia al usuario.
+    pub fn marcar_conflicto(&self, id: &str) -> Result<(), ErrorCola> {
+        self.cambiar_estado(id, "conflicto", None)
+    }
+
+    /// Cuenta las operaciones en un estado dado.
+    pub fn contar_por_estado(&self, estado: EstadoCola) -> Result<i64, ErrorCola> {
+        self.conexion
+            .query_row(
+                "SELECT COUNT(*) FROM cola_local WHERE estado = ?1",
+                params![estado.as_str()],
+                |fila| fila.get::<_, i64>(0),
+            )
+            .map_err(|e| ErrorCola::Consultar(e.to_string()))
+    }
+
+    /// Cambia el estado y, si aplica, guarda la hora de sincronización.
+    fn cambiar_estado(
+        &self,
+        id: &str,
+        estado: &str,
+        sincronizado_en: Option<&str>,
+    ) -> Result<(), ErrorCola> {
+        let cambiadas = self
+            .conexion
+            .execute(
+                "UPDATE cola_local SET estado = ?2,
+                        sincronizado_en = COALESCE(?3, sincronizado_en)
+                 WHERE id = ?1",
+                params![id, estado, sincronizado_en],
+            )
+            .map_err(|e| ErrorCola::Guardar(e.to_string()))?;
+        if cambiadas == 0 {
+            return Err(ErrorCola::NoExiste(id.to_string()));
+        }
+        Ok(())
+    }
+}
+
+/// Construye una operación a partir de una fila de SQLite.
+fn fila_a_operacion(fila: &rusqlite::Row<'_>) -> rusqlite::Result<OperacionCola> {
+    let estado: String = fila.get(4)?;
+    Ok(OperacionCola {
+        id: fila.get(0)?,
+        clave_idempotencia: fila.get(1)?,
+        tipo: fila.get(2)?,
+        payload: fila.get(3)?,
+        estado: EstadoCola::desde_str(&estado).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(e))
+        })?,
+        intentos: fila.get(5)?,
+        creado_en: fila.get(6)?,
+        sincronizado_en: fila.get(7)?,
+    })
+}
