@@ -1,8 +1,20 @@
 import "dotenv/config";
 import { z } from "zod";
 
+/**
+ * Supabase entrega una cadena de conexión PostgreSQL, no una URL `https://`
+ * del proyecto. Sólo se valida el esquema: la contraseña nunca se escribe aquí
+ * ni se muestra en los mensajes de error (T046).
+ */
+const CADENA_POSTGRESQL = /^postgres(?:ql)?:\/\//i;
+
 export const envSchema = z.object({
-  DATABASE_URL: z.string().url({ error: "DATABASE_URL debe ser una URL válida" }),
+  DATABASE_URL: z
+    .string()
+    .url({ error: "DATABASE_URL debe ser una URL válida" })
+    .refine((valor) => CADENA_POSTGRESQL.test(valor), {
+      error: "DATABASE_URL debe ser una cadena de conexión postgresql:// (Supabase)",
+    }),
   JWT_SECRET: z.string().min(16, { error: "JWT_SECRET debe tener al menos 16 caracteres" }),
   PAYMENT_API_KEY: z.string().min(1, { error: "PAYMENT_API_KEY es requerida" }),
   NOTIFICATION_API_KEY: z.string().min(1, { error: "NOTIFICATION_API_KEY es requerida" }),

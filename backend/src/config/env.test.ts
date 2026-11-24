@@ -25,6 +25,26 @@ describe("envSchema", () => {
     expect(result.success).toBe(false);
   });
 
+  it("acepta la cadena de conexión PostgreSQL de Supabase (T046)", () => {
+    const resultado = envSchema.safeParse({
+      ...validEnv,
+      DATABASE_URL:
+        "postgresql://postgres.tu-ref:CLAVE_PLACEHOLDER@aws-0.tu-region.pooler.supabase.com:6543/postgres",
+    });
+    expect(resultado.success).toBe(true);
+  });
+
+  it("rechaza una URL de Supabase que no es de conexión PostgreSQL (T046)", () => {
+    const casos = [
+      "https://tu-ref.supabase.co",
+      "mysql://user:pass@localhost:3306/cafe",
+      "postgresql:/user:pass@localhost:5432/cafe",
+    ];
+    for (const DATABASE_URL of casos) {
+      expect(envSchema.safeParse({ ...validEnv, DATABASE_URL }).success).toBe(false);
+    }
+  });
+
   it("rechaza JWT_SECRET corto", () => {
     const result = envSchema.safeParse({ ...validEnv, JWT_SECRET: "corto" });
     expect(result.success).toBe(false);
