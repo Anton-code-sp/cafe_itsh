@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./lib/auth";
 import { CartProvider } from "./lib/cart";
+import { esEscritorio } from "./lib/api";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { LoginPage } from "./pages/login/LoginPage";
 import { AdminLayout } from "./pages/admin/AdminLayout";
@@ -24,62 +25,81 @@ import { OrderConfirmPage } from "./pages/clientes/orders/OrderConfirmPage";
 import { MyOrdersPage } from "./pages/clientes/orders/MyOrdersPage";
 import { MyOrderDetailPage } from "./pages/clientes/orders/MyOrderDetailPage";
 
+/** Personal que puede entrar al escritorio; los clientes sólo usan la web. */
+const ROLES_ESCRITORIO = ["administrador", "cajero", "cocinero"];
+
 export default function App() {
+  // Tauri sirve la interfaz por protocolo local (http://tauri.localhost), no
+  // por file://: el History API y el respaldo SPA siguen funcionando, así que
+  // se conserva BrowserRouter para no romper la web (US4, T042).
+  const escritorio = esEscritorio();
+
   return (
     <AuthProvider>
       <CartProvider>
         <BrowserRouter>
           <Routes>
-          <Route path="/login" element={<LoginPage />} />
+            <Route path="/login" element={<LoginPage />} />
 
-          <Route element={<ProtectedRoute />}>
-            <Route path="/menu" element={<MenuLayout />}>
-              <Route index element={<MenuPage />} />
-            </Route>
-            <Route path="/cart" element={<MenuLayout />}>
-              <Route index element={<CartPage />} />
-            </Route>
-            <Route path="/checkout" element={<MenuLayout />}>
-              <Route index element={<PaymentPage />} />
-            </Route>
-            <Route path="/orders/:id" element={<MenuLayout />}>
-              <Route index element={<OrderConfirmPage />} />
-            </Route>
-            <Route path="/mis-pedidos" element={<MenuLayout />}>
-              <Route index element={<MyOrdersPage />} />
-            </Route>
-            <Route path="/mis-pedidos/:id" element={<MenuLayout />}>
-              <Route index element={<MyOrderDetailPage />} />
-            </Route>
-          </Route>
+            <Route
+              element={
+                <ProtectedRoute roles={escritorio ? ROLES_ESCRITORIO : undefined} />
+              }
+            >
+              {!escritorio && (
+                <>
+                  <Route path="/menu" element={<MenuLayout />}>
+                    <Route index element={<MenuPage />} />
+                  </Route>
+                  <Route path="/cart" element={<MenuLayout />}>
+                    <Route index element={<CartPage />} />
+                  </Route>
+                  <Route path="/checkout" element={<MenuLayout />}>
+                    <Route index element={<PaymentPage />} />
+                  </Route>
+                  <Route path="/orders/:id" element={<MenuLayout />}>
+                    <Route index element={<OrderConfirmPage />} />
+                  </Route>
+                  <Route path="/mis-pedidos" element={<MenuLayout />}>
+                    <Route index element={<MyOrdersPage />} />
+                  </Route>
+                  <Route path="/mis-pedidos/:id" element={<MenuLayout />}>
+                    <Route index element={<MyOrderDetailPage />} />
+                  </Route>
+                </>
+              )}
 
-          <Route element={<ProtectedRoute roles={["administrador"]} />}>
-            <Route path="/admin" element={<AdminLayout />}>
-              <Route index element={<AdminHomePage />} />
-              <Route path="usuarios" element={<UsersPage />} />
-              <Route path="platillos" element={<DishesPage />} />
-              <Route path="menu-dia" element={<MenuDayPage />} />
-              <Route path="reportes" element={<ReportsPage />} />
-            </Route>
-          </Route>
+              <Route element={<ProtectedRoute roles={["administrador"]} />}>
+                <Route path="/admin" element={<AdminLayout />}>
+                  <Route index element={<AdminHomePage />} />
+                  <Route path="usuarios" element={<UsersPage />} />
+                  <Route path="platillos" element={<DishesPage />} />
+                  <Route path="menu-dia" element={<MenuDayPage />} />
+                  <Route path="reportes" element={<ReportsPage />} />
+                </Route>
+              </Route>
 
-          <Route element={<ProtectedRoute roles={["cajero"]} />}>
-            <Route path="/caja" element={<CajaLayout />}>
-              <Route index element={<CajaHomePage />} />
-              <Route path="capturar" element={<CapturePage />} />
-              <Route path="cobro" element={<CheckoutPage />} />
-              <Route path="entregas" element={<DeliveriesPage />} />
-            </Route>
-          </Route>
+              <Route element={<ProtectedRoute roles={["cajero"]} />}>
+                <Route path="/caja" element={<CajaLayout />}>
+                  <Route index element={<CajaHomePage />} />
+                  <Route path="capturar" element={<CapturePage />} />
+                  <Route path="cobro" element={<CheckoutPage />} />
+                  <Route path="entregas" element={<DeliveriesPage />} />
+                </Route>
+              </Route>
 
-          <Route element={<ProtectedRoute roles={["cocinero"]} />}>
-            <Route path="/cocina" element={<CocinaLayout />}>
-              <Route index element={<KitchenPage />} />
+              <Route element={<ProtectedRoute roles={["cocinero"]} />}>
+                <Route path="/cocina" element={<CocinaLayout />}>
+                  <Route index element={<KitchenPage />} />
+                </Route>
+              </Route>
             </Route>
-          </Route>
 
-          <Route path="*" element={<Navigate to="/menu" replace />} />
-        </Routes>
+            <Route
+              path="*"
+              element={<Navigate to={escritorio ? "/login" : "/menu"} replace />}
+            />
+          </Routes>
         </BrowserRouter>
       </CartProvider>
     </AuthProvider>

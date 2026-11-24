@@ -10,6 +10,14 @@
 
     /* Modo empaquetador */
     "moduleResolution": "bundler",
+    /* Las páginas se importan de frontend/: una sola copia de los tipos de React. */
+    "paths": {
+      "react": ["./node_modules/@types/react"],
+      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime"],
+      "react-dom": ["./node_modules/@types/react-dom"],
+      "react-dom/client": ["./node_modules/@types/react-dom/client"],
+      "csstype": ["./node_modules/csstype"]
+    },
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
     "moduleDetection": "force",
