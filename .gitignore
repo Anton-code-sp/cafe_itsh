@@ -33,3 +33,6 @@ design/
 .stitch/
 .superpowers/
 skills-lock.json
+
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
