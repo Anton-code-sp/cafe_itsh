@@ -4,6 +4,7 @@ import {
   consultarConflictosMenu,
   descartarConflictoMenu,
   hayPendientes,
+  reintentarConflictoMenu,
   sincronizarAhora,
   type ConflictoMenu,
   type ResumenSync,
@@ -144,6 +145,18 @@ export function SyncStatusBanner() {
     [conflictos],
   );
 
+  const handleReintentar = useCallback(
+    (operacionId: string) => {
+      void reintentarConflictoMenu(operacionId).then((resuelto) => {
+        if (!resuelto) return;
+        setConflictos((previos) => previos.filter((c) => c.operacionId !== operacionId));
+        setDialogoAbierto(false);
+        void lanzarSincronizacion();
+      });
+    },
+    [lanzarSincronizacion],
+  );
+
   const icono = aviso?.tono === "exito" ? (
     <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden />
   ) : aviso?.tono === "error" ? (
@@ -189,6 +202,7 @@ export function SyncStatusBanner() {
         open={dialogoAbierto}
         onClose={() => setDialogoAbierto(false)}
         onEntendido={handleEntendido}
+        onReintentar={handleReintentar}
       />
     </>
   );

@@ -67,6 +67,21 @@ export async function consultarConflictosMenu(): Promise<ConflictoMenu[]> {
   }
 }
 
+/**
+ * Resuelve el aviso devolviendo la operación a la cola con su payload y su
+ * clave originales: reenvía el cambio local sin sobrescribir el ajeno.
+ */
+export async function reintentarConflictoMenu(operacionId: string): Promise<boolean> {
+  const internals = tauri();
+  if (!internals) return false;
+  try {
+    await internals.invoke("reintentar_conflicto_menu", { operacionId });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function descartarConflictoMenu(operacionId: string): Promise<void> {
   const internals = tauri();
   if (!internals) return;

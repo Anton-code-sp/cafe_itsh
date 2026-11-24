@@ -99,8 +99,9 @@ pub enum ErrorCola {
 }
 
 /// Transiciones permitidas por `data-model.md`:
-/// `en_cola → enviando → sincronizado`, y ante fallo o conflicto
-/// `enviando → en_cola` o `enviando → conflicto`.
+/// `en_cola → enviando → sincronizado`, ante fallo o conflicto
+/// `enviando → en_cola` o `enviando → conflicto`, y una vez revisado el
+/// desacuerdo `conflicto → en_cola` para reenviar el cambio local.
 pub fn transicion_valida(desde: EstadoCola, hacia: EstadoCola) -> bool {
     matches!(
         (desde, hacia),
@@ -108,6 +109,7 @@ pub fn transicion_valida(desde: EstadoCola, hacia: EstadoCola) -> bool {
             | (EstadoCola::Enviando, EstadoCola::Sincronizado)
             | (EstadoCola::Enviando, EstadoCola::EnCola)
             | (EstadoCola::Enviando, EstadoCola::Conflicto)
+            | (EstadoCola::Conflicto, EstadoCola::EnCola)
     )
 }
 
@@ -464,6 +466,27 @@ impl ColaLocal {
             )
             .map(|_| ())
             .map_err(|e| ErrorCola::Guardar(e.to_string()))
+    }
+
+    /// Reenvía un cambio revisado: vuelve a `en_cola` conservando payload y clave,
+    /// y retira el aviso. No sobrescribe nada del dato remoto.
+    pub fn reintentar_conflicto_menu(&self, operacion_id: &str) -> Result<(), ErrorCola> {
+        self.validar_transicion(operacion_id, EstadoCola::EnCola)?;
+        let cambiadas = self
+            .conexion
+            .execute(
+                "UPDATE cola_local SET estado = 'en_cola', intentos = intentos + 1
+                 WHERE id = ?1 AND estado = 'conflicto'",
+                params![operacion_id],
+            )
+            .map_err(|e| ErrorCola::Guardar(e.to_string()))?;
+        if cambiadas == 0 {
+            return Err(ErrorCola::TransicionInvalida(
+                "conflicto".to_string(),
+                "en_cola".to_string(),
+            ));
+        }
+        self.descartar_conflicto_menu(operacion_id)
     }
 
     /// Cuenta las operaciones en un estado dado.

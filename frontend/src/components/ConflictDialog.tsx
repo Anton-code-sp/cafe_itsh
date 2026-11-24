@@ -15,18 +15,21 @@ interface ConflictDialogProps {
   open: boolean;
   onClose: () => void;
   onEntendido: (operacionId: string) => void;
+  onReintentar: (operacionId: string) => void;
 }
 
 /**
- * Aviso de cambios ajenos (US3, T038). Sólo informa: no ofrece "guardar de
- * todos modos", porque eso sobrescribiría silenciosamente lo que otra persona
- * hizo desde la web. La operación local permanece intacta para revisarla.
+ * Aviso de cambios ajenos (US3, T038). No ofrece "guardar de todos modos",
+ * porque eso sobrescribiría silenciosamente lo que otra persona hizo desde la
+ * web. "Reintentar envío" recupera el cambio local con su clave original; "Sólo
+ * cerrar" deja el aviso pendiente para revisarlo después.
  */
 export function ConflictDialog({
   conflictos,
   open,
   onClose,
   onEntendido,
+  onReintentar,
 }: ConflictDialogProps) {
   if (conflictos.length === 0) return null;
 
@@ -62,8 +65,18 @@ export function ConflictDialog({
         </ul>
 
         <DialogFooter>
-          <Button type="button" onClick={() => conflictos.forEach((c) => onEntendido(c.operacionId))}>
-            Entendido
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => conflictos.forEach((c) => onEntendido(c.operacionId))}
+          >
+            Sólo cerrar
+          </Button>
+          <Button
+            type="button"
+            onClick={() => conflictos.forEach((c) => onReintentar(c.operacionId))}
+          >
+            Reintentar envío
           </Button>
         </DialogFooter>
       </DialogContent>

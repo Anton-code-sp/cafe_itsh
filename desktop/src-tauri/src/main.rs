@@ -192,6 +192,18 @@ fn descartar_conflicto_menu(
         .map_err(|e| e.to_string())
 }
 
+/// El usuario revisó el conflicto y pide reenviar su cambio. No sobrescribe el
+/// dato ajeno: la operación recupera su payload y su clave de idempotencia.
+#[tauri::command]
+fn reintentar_conflicto_menu(
+    estado: State<'_, EstadoApp>,
+    operacion_id: String,
+) -> Result<(), String> {
+    let cola = estado.cola.lock().map_err(|e| e.to_string())?;
+    cola.reintentar_conflicto_menu(&operacion_id)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn sincronizar(estado: State<'_, EstadoApp>) -> Result<ResumenSync, String> {
     // Sólo una pasada activa: evita reenviar una operación `enviando` que otra
@@ -271,6 +283,7 @@ fn main() {
             difundir_cambio_estado,
             consultar_conflictos_menu,
             descartar_conflicto_menu,
+            reintentar_conflicto_menu,
             sincronizar
         ])
         .run(tauri::generate_context!())

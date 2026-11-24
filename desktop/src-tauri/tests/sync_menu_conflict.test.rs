@@ -24,6 +24,13 @@ fn operacion_menu() -> OperacionCola {
     }
 }
 
+fn config() -> ConfigReintento {
+    ConfigReintento {
+        intentos: 2,
+        base_ms: 1,
+    }
+}
+
 struct ClienteConflicto;
 
 impl ClienteApi for ClienteConflicto {
@@ -36,6 +43,19 @@ impl ClienteApi for ClienteConflicto {
         Ok(RespuestaApi::Conflicto(
             r#"{"error":"Ese platillo ya está publicado en esa fecha"}"#.to_string(),
         ))
+    }
+}
+
+struct ClienteExito;
+
+impl ClienteApi for ClienteExito {
+    async fn enviar(
+        &self,
+        _tipo: &str,
+        _clave: &str,
+        _payload: &str,
+    ) -> Result<RespuestaApi, ErrorSync> {
+        Ok(RespuestaApi::Creado("MENU-1".to_string()))
     }
 }
 
@@ -74,16 +94,9 @@ async fn el_conflicto_queda_guardado_y_la_operacion_conserva_su_contenido() {
     let original = operacion_menu();
     cola.lock().unwrap().encolar(&original).unwrap();
 
-    let resumen = sincronizar_cola(
-        &cola,
-        &ClienteConflicto,
-        &ConfigReintento {
-            intentos: 2,
-            base_ms: 1,
-        },
-    )
-    .await
-    .unwrap();
+    let resumen = sincronizar_cola(&cola, &ClienteConflicto, &config())
+        .await
+        .unwrap();
 
     assert_eq!(resumen.conflictos, 1);
     let guardada = &cola.lock().unwrap().todas().unwrap()[0];
@@ -94,4 +107,45 @@ async fn el_conflicto_queda_guardado_y_la_operacion_conserva_su_contenido() {
     assert_eq!(conflictos.len(), 1, "el aviso debe persistir para la interfaz");
     assert_eq!(conflictos[0].operacion_id, "op-menu");
     assert!(conflictos[0].mensaje.contains("No se sobrescribió"));
+}
+
+#[tokio::test]
+async fn reintentar_un_conflicto_devuelve_la_operacion_a_la_cola_y_la_envia() {
+    let cola = Arc::new(Mutex::new(ColaLocal::en_memoria().unwrap()));
+    let original = operacion_menu();
+    cola.lock().unwrap().encolar(&original).unwrap();
+    sincronizar_cola(&cola, &ClienteConflicto, &config())
+        .await
+        .unwrap();
+    assert_eq!(
+        cola.lock().unwrap().todas().unwrap()[0].estado,
+        EstadoCola::Conflicto
+    );
+
+    // El usuario revisó el menú y pide reenviar SU cambio, sin que nadie
+    // sobrescriba el ajeno: la operación conserva payload y clave.
+    cola.lock()
+        .unwrap()
+        .reintentar_conflicto_menu("op-menu")
+        .unwrap();
+    {
+        let guarda = cola.lock().unwrap();
+        let operacion = &guarda.todas().unwrap()[0];
+        assert_eq!(operacion.estado, EstadoCola::EnCola);
+        assert_eq!(operacion.payload, original.payload);
+        assert_eq!(operacion.clave_idempotencia, original.clave_idempotencia);
+        assert!(
+            guarda.consultar_conflictos_menu().unwrap().is_empty(),
+            "el aviso se quita al resolverse"
+        );
+    }
+
+    let resumen = sincronizar_cola(&cola, &ClienteExito, &config())
+        .await
+        .unwrap();
+    assert_eq!(resumen.enviadas, 1);
+    assert_eq!(
+        cola.lock().unwrap().todas().unwrap()[0].estado,
+        EstadoCola::Sincronizado
+    );
 }
