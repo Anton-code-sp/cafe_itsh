@@ -15,8 +15,13 @@ export async function createCounterOrderHandler(req: Request, res: Response): Pr
     items: OrderItemInput[];
     montoRecibido: number;
   };
-  const result = await createCounterOrder(req.user!.id, items, montoRecibido, clienteNombre);
-  res.status(201).json(result);
+  const cabecera = req.headers["x-idempotency-key"];
+  const clave = typeof cabecera === "string" ? cabecera : undefined;
+  const result = clave
+    ? await createCounterOrder(req.user!.id, items, montoRecibido, clienteNombre, clave)
+    : await createCounterOrder(req.user!.id, items, montoRecibido, clienteNombre);
+  const { reutilizado, ...cuerpo } = result;
+  res.status(reutilizado ? 200 : 201).json(cuerpo);
 }
 
 export async function recentOrdersHandler(_req: Request, res: Response): Promise<void> {

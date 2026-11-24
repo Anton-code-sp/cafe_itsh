@@ -10,8 +10,15 @@ export async function quoteHandler(req: Request, res: Response): Promise<void> {
 
 export async function createOrderHandler(req: Request, res: Response): Promise<void> {
   const { items } = req.body as { items: OrderItemInput[] };
-  const result = await createOrder(req.user!.id, items);
-  res.status(201).json(result);
+  const cabecera = req.headers["x-idempotency-key"];
+  const clave = typeof cabecera === "string" ? cabecera : undefined;
+  // Se pasa como último argumento opcional para no romper a los clientes
+  // web que todavía no envían la cabecera de idempotencia.
+  const result = clave
+    ? await createOrder(req.user!.id, items, clave)
+    : await createOrder(req.user!.id, items);
+  const { reutilizado, ...cuerpo } = result;
+  res.status(reutilizado ? 200 : 201).json(cuerpo);
 }
 
 export async function getOrderHandler(req: Request, res: Response): Promise<void> {

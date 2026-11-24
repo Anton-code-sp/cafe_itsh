@@ -6,6 +6,12 @@ import { formatCents, lineTotal, sumCents, toCents } from "../utils/money.js";
 import { generateOrderNumber } from "../utils/orderNumber.js";
 import { createPayment, type PaymentIntent } from "./paymentService.js";
 import * as notificationService from "./notificationService.js";
+import {
+  buscarPedidoPorClave,
+  esConflictoDeClave,
+  registrarClave,
+  type PedidoPorClave,
+} from "./idempotencyService.js";
 
 /**
  * Pedidos anticipados (research R1/R2/R4/R6). El total SIEMPRE se calcula
@@ -41,6 +47,8 @@ export interface CreatedOrder {
     fechaRecoleccion: string | null;
   };
   payment: PaymentIntent;
+  /** true cuando la clave ya existía y se devuelve el pedido original. */
+  reutilizado: boolean;
 }
 
 export interface OrderDetail {
@@ -126,8 +134,57 @@ export async function quoteOrder(items: OrderItemInput[]): Promise<Quote> {
   };
 }
 
-export async function createOrder(usuarioId: number, items: OrderItemInput[]): Promise<CreatedOrder> {
+/**
+ * Adapta un pedido ya registrado a la respuesta de creación. No se vuelve a
+ * llamar a la pasarela de pago: en un reintento el pago ya se intentó y hay
+ * que devolver la referencia original (o un marcador si no llegó a haber pago).
+ */
+function pedidoReutilizado(pedido: PedidoPorClave): CreatedOrder {
+  return {
+    order: {
+      id: pedido.id,
+      numero: pedido.numero,
+      estado: pedido.estado,
+      total: formatCents(toCents(pedido.total)),
+      fechaRecoleccion: pedido.fechaRecoleccion,
+    },
+    payment: {
+      reference: pedido.referenciaPago ?? `reutilizado-${pedido.id}`,
+      status: "pending",
+    },
+    reutilizado: true,
+  };
+}
+
+function pedidoReutilizadoMostrador(pedido: PedidoPorClave): CreatedCounterOrder {
+  const total = formatCents(toCents(pedido.total));
+  return {
+    order: {
+      id: pedido.id,
+      numero: pedido.numero,
+      tipo: "mostrador",
+      estado: pedido.estado,
+      total,
+    },
+    pago: { metodo: "efectivo", monto: total },
+    reutilizado: true,
+  };
+}
+
+export async function createOrder(
+  usuarioId: number,
+  items: OrderItemInput[],
+  claveIdempotencia?: string,
+): Promise<CreatedOrder> {
   validateItemsShape(items);
+
+  // La comprobación va ANTES del corte y del menú: un reintento de la cola
+  // offline debe devolver el pedido ya creado aunque el menú haya cambiado
+  // desde que se capturó. El índice UNIQUE cubre la carrera concurrente.
+  if (claveIdempotencia) {
+    const existente = await buscarPedidoPorClave(claveIdempotencia);
+    if (existente) return pedidoReutilizado(existente);
+  }
 
   const cutoff = checkCutoff(new Date(), {
     cutoffTime: env.CUTOFF_TIME,
@@ -186,6 +243,10 @@ export async function createOrder(usuarioId: number, items: OrderItemInput[]): P
     const pedidoId = pedidoRows[0]?.id;
     if (!pedidoId) throw new Error("Pedido recién creado no encontrado");
 
+    if (claveIdempotencia) {
+      await registrarClave(claveIdempotencia, pedidoId, client);
+    }
+
     let totalCents = 0;
     for (const item of items) {
       const row = rows.get(item.menuDiaId)!;
@@ -224,9 +285,16 @@ export async function createOrder(usuarioId: number, items: OrderItemInput[]): P
         fechaRecoleccion: null,
       },
       payment,
+      reutilizado: false,
     };
   } catch (error) {
     await client.query("ROLLBACK");
+    // Dos reintentos simultáneos: el índice UNIQUE deja pasar solo uno.
+    // El perdedor se reconcilia con el pedido ganador en vez de fallar.
+    if (claveIdempotencia && esConflictoDeClave(error)) {
+      const ganador = await buscarPedidoPorClave(claveIdempotencia);
+      if (ganador) return pedidoReutilizado(ganador);
+    }
     throw error;
   } finally {
     client.release();
@@ -453,6 +521,8 @@ export interface CreatedCounterOrder {
     total: string;
   };
   pago: { metodo: string; monto: string };
+  /** true cuando la clave ya existía y se devuelve el pedido original. */
+  reutilizado: boolean;
 }
 
 export interface RecentCounterOrder {
@@ -475,8 +545,16 @@ export async function createCounterOrder(
   items: OrderItemInput[],
   montoRecibido: string | number,
   clienteNombre?: string,
+  claveIdempotencia?: string,
 ): Promise<CreatedCounterOrder> {
   validateItemsShape(items);
+
+  // Igual que en pedidos anticipados: el reintento se resuelve antes de
+  // consultar menú o validar el monto recibido.
+  if (claveIdempotencia) {
+    const existente = await buscarPedidoPorClave(claveIdempotencia);
+    if (existente) return pedidoReutilizadoMostrador(existente);
+  }
 
   const rows = await fetchMenuDiaRows(items.map((i) => i.menuDiaId));
   for (const item of items) {
@@ -536,6 +614,10 @@ export async function createCounterOrder(
     const pedidoId = pedidoRows[0]?.id;
     if (!pedidoId) throw new Error("Pedido recién creado no encontrado");
 
+    if (claveIdempotencia) {
+      await registrarClave(claveIdempotencia, pedidoId, client);
+    }
+
     for (const item of items) {
       const row = rows.get(item.menuDiaId)!;
       const unitCents = toCents(row.precio);
@@ -570,9 +652,16 @@ export async function createCounterOrder(
         total: formatCents(totalCents),
       },
       pago: { metodo: "efectivo", monto: formatCents(totalCents) },
+      reutilizado: false,
     };
   } catch (error) {
     await client.query("ROLLBACK");
+    // Misma reconciliación que en pedidos anticipados ante un reintento
+    // simultáneo con la misma clave.
+    if (claveIdempotencia && esConflictoDeClave(error)) {
+      const ganador = await buscarPedidoPorClave(claveIdempotencia);
+      if (ganador) return pedidoReutilizadoMostrador(ganador);
+    }
     throw error;
   } finally {
     client.release();
