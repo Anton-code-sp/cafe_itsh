@@ -223,12 +223,12 @@ async fn sincronizar_una<C: ClienteApi>(
                 return Ok(());
             }
             Ok(RespuestaApi::Conflicto(cuerpo)) => {
-                guardar_conflicto(cola, operacion, &cuerpo, resumen)?;
+                manejar_409(cola, operacion, &cuerpo, resumen)?;
                 return Ok(());
             }
             // 409 también puede llegar como Err desde el transporte.
             Err(ErrorSync::Api(409, cuerpo)) => {
-                guardar_conflicto(cola, operacion, &cuerpo, resumen)?;
+                manejar_409(cola, operacion, &cuerpo, resumen)?;
                 return Ok(());
             }
             Err(error) if reintentable(&error) => {
@@ -311,7 +311,31 @@ pub fn detectar_conflicto_menu(operacion: &OperacionCola, cuerpo: &str) -> Optio
     })
 }
 
-/// Reserva el estado `conflicto` para respuestas 409 de la API.
+/// Sólo un 409 de `cambio_menu` es un conflicto terminal (revisión US3).
+///
+/// Un duplicado de idempotencia ya se resuelve como `Duplicado` (200) y se
+/// guarda como sincronizado. Otros 409 (validación, estado inválido, etc.)
+/// vuelven a `en_cola` con un mensaje claro: no se pierden, no se reintentan en
+/// la misma pasada y jamás se anuncia falsamente que se sincronizaron.
+fn manejar_409(
+    cola: &Arc<Mutex<ColaLocal>>,
+    operacion: &OperacionCola,
+    cuerpo: &str,
+    resumen: &mut ResumenSync,
+) -> Result<(), ErrorSync> {
+    if operacion.tipo == "cambio_menu" {
+        return guardar_conflicto(cola, operacion, cuerpo, resumen);
+    }
+    acceso_cola(cola)?.marcar_en_cola(&operacion.id)?;
+    resumen.fallidas += 1;
+    eprintln!(
+        "La API rechazó {} ({}) con 409; queda en la cola para revisarse",
+        operacion.tipo, operacion.id
+    );
+    Ok(())
+}
+
+/// Reserva el estado `conflicto` para respuestas 409 de cambio de menú.
 /// El payload original se conserva: el conflicto nunca se resuelve sobrescribiendo.
 fn guardar_conflicto(
     cola: &Arc<Mutex<ColaLocal>>,

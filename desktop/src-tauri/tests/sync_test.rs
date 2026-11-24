@@ -51,6 +51,13 @@ fn operacion() -> OperacionCola {
     }
 }
 
+fn operacion_menu() -> OperacionCola {
+    let mut operacion = operacion();
+    operacion.tipo = "cambio_menu".to_string();
+    operacion.payload = r#"{"platilloId":12,"nombre":"Café de olla"}"#.to_string();
+    operacion
+}
+
 fn config() -> ConfigReintento {
     ConfigReintento {
         intentos: 4,
@@ -83,8 +90,15 @@ impl ClienteApi for ClientePorPasos {
 }
 
 async fn ejecutar<C: ClienteApi>(cliente: C) -> (Arc<Mutex<ColaLocal>>, ResumenSync) {
+    ejecutar_con(cliente, operacion()).await
+}
+
+async fn ejecutar_con<C: ClienteApi>(
+    cliente: C,
+    operacion: OperacionCola,
+) -> (Arc<Mutex<ColaLocal>>, ResumenSync) {
     let cola = Arc::new(Mutex::new(ColaLocal::en_memoria().unwrap()));
-    cola.lock().unwrap().encolar(&operacion()).unwrap();
+    cola.lock().unwrap().encolar(&operacion).unwrap();
     let resumen = desktop::sync::sincronizar_cola(&cola, &cliente, &config())
         .await
         .expect("la sincronización no debe fallar de forma global");
@@ -140,14 +154,14 @@ async fn una_respuesta_duplicada_también_cuenta_como_enviada() {
 }
 
 #[tokio::test]
-async fn un_conflicto_se_guarda_sin_sobrescribir() {
+async fn un_conflicto_de_menu_se_guarda_sin_sobrescribir() {
     let cliente = ClienteFalso {
         fallos: 0,
         respuesta: RespuestaApi::Conflicto("el precio remoto cambió".to_string()),
         llamadas: Arc::new(Mutex::new(Vec::new())),
     };
 
-    let (cola, resumen) = ejecutar(cliente).await;
+    let (cola, resumen) = ejecutar_con(cliente, operacion_menu()).await;
     assert_eq!(cola.lock().unwrap().todas().unwrap()[0].estado, EstadoCola::Conflicto);
     assert_eq!(resumen.conflictos, 1);
 }
@@ -203,13 +217,13 @@ async fn un_500_persistente_vuelve_a_la_cola_para_reintentarse_despues() {
 }
 
 #[tokio::test]
-async fn solo_un_409_marca_conflicto() {
+async fn solo_un_409_de_menu_marca_conflicto() {
     let llamadas = Arc::new(Mutex::new(0));
     let cliente = ClientePorPasos {
-        pasos: vec![Err(ErrorSync::Api(409, "folio cambiado".to_string()))],
+        pasos: vec![Err(ErrorSync::Api(409, "platillo publicado".to_string()))],
         llamadas: llamadas.clone(),
     };
-    let (cola, resumen) = ejecutar(cliente).await;
+    let (cola, resumen) = ejecutar_con(cliente, operacion_menu()).await;
     assert_eq!(*llamadas.lock().unwrap(), 1);
     assert_eq!(cola.lock().unwrap().todas().unwrap()[0].estado, EstadoCola::Conflicto);
     assert_eq!(resumen.conflictos, 1);
@@ -222,6 +236,31 @@ async fn solo_un_409_marca_conflicto() {
     };
     let (cola, resumen) = ejecutar(cliente).await;
     assert_eq!(*llamadas.lock().unwrap(), 1);
+    assert_eq!(cola.lock().unwrap().todas().unwrap()[0].estado, EstadoCola::EnCola);
+    assert_eq!(resumen.conflictos, 0);
+    assert_eq!(resumen.fallidas, 1);
+}
+
+#[tokio::test]
+async fn un_409_que_no_es_de_menu_vuelve_a_la_cola_sin_ser_conflicto_terminal() {
+    let llamadas = Arc::new(Mutex::new(0));
+    let cliente = ClientePorPasos {
+        pasos: vec![Err(ErrorSync::Api(409, "folio cambiado".to_string()))],
+        llamadas: llamadas.clone(),
+    };
+    let (cola, resumen) = ejecutar(cliente).await;
+    assert_eq!(*llamadas.lock().unwrap(), 1, "no se reintenta en la misma pasada");
+    assert_eq!(cola.lock().unwrap().todas().unwrap()[0].estado, EstadoCola::EnCola);
+    assert_eq!(resumen.conflictos, 0, "un 409 de pedido no es un conflicto de menú");
+    assert_eq!(resumen.fallidas, 1);
+
+    // Lo mismo si el transporte entrega el 409 como RespuestaApi::Conflicto.
+    let cliente = ClienteFalso {
+        fallos: 0,
+        respuesta: RespuestaApi::Conflicto("estado inválido".to_string()),
+        llamadas: Arc::new(Mutex::new(Vec::new())),
+    };
+    let (cola, resumen) = ejecutar(cliente).await;
     assert_eq!(cola.lock().unwrap().todas().unwrap()[0].estado, EstadoCola::EnCola);
     assert_eq!(resumen.conflictos, 0);
     assert_eq!(resumen.fallidas, 1);
