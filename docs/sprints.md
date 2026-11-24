@@ -27,6 +27,7 @@ sprint es un subconjunto trazable de ella (historias, FRs y criterios).
 | 3 | 5–6 (2026-11-10 → 11-23) | `specs/004-advance-orders-payment/` | US2 | Flujo alumno: menú → pedido → pago anticipado |
 | 4 | 7–8 (2026-11-24 → 12-07) | `specs/005-counter-kitchen/` | US3 + US4 | Cajero captura mostrador; cocina procesa en pantalla |
 | 5 | 9–10 (2026-12-08 → 12-21) | `specs/006-order-tracking-notifications/` | US5 + pulido | Notificación de pedido listo + demo completa |
+| 7 | 11 (2026-11-23) | `specs/009-escritorio-tauri-offline/` | US1–US4 de 009 | Escritorio offline-first (pendiente de despliegue y demo) |
 
 > Las fechas son estimadas; se ajustan al calendario real del plantel.
 
@@ -234,6 +235,39 @@ con fila enviada y log, reporte admin consistente vs SQL, cancelaciones
 `409` en estados protegidos, permisos `401`/`403`/`404`/`400`; registro con
 validación de dominio institucional — fix `36c8903`). CTA ≥ 44 px
 verificados. Demo en navegador pendiente.
+
+---
+
+## Sprint 7 — Escritorio offline-first para la cafetería
+
+**Feature**: `specs/009-escritorio-tauri-offline/`
+**Diseño**: `docs/superpowers/specs/2026-11-23-escritorio-tauri-offline-first-design.md`
+**Estado**: 🟡 Código implementado y verificado (T001–T044 y cierre T046–T050,
+2026-11-23); pendiente de despliegue (T045) y de demo con la patrocinadora.
+
+Objetivo: mostrador operativo sin internet, cocina en vivo por la red local y
+sincronización sin duplicados, con API en Render y base en Supabase.
+
+**Entra**: app Tauri para todo el personal, cola SQLite compartida, WebSocket
+local, clave de idempotencia, aviso de reconexión, conflicto de menú y despliegue.
+**No entra**: nuevas funciones de producto fuera de `docs/reglas.md` §27, app
+para clientes, Supabase Auth/Realtime.
+
+Criterios: `specs/009-escritorio-tauri-offline/spec.md` (SC-001 a SC-006).
+
+**Verificación**: 211 tests backend, 54 tests Rust, `cargo check --all-targets`
+y lint/build de backend, frontend y desktop en verde. Resultados del quickstart,
+escenarios pendientes de despliegue y el hallazgo del empaquetado MSI en
+`docs/verificacion-final.md`. Las plantillas de `backend/.env.example` no contienen
+secretos (T046) y el token del WS local se valida y se exige largo y sin espacios
+(T047).
+
+**Pendiente para cerrar el sprint**: T045 (despliegue de la API en Render y
+configuración de Supabase) requiere autorización y credenciales del propietario;
+por decisión del controlador queda fuera de este lote. Los cuatro escenarios de
+integración del quickstart se registran como pendientes de despliegue, no como
+fallos. También queda la demo en la máquina anfitriona con WebView2 y clientes
+en la LAN.
 
 ---
 
