@@ -72,9 +72,16 @@ fn encolar(
         sincronizado_en: None,
     };
 
-    {
+    let guardada = {
         let cola = estado.cola.lock().map_err(|e| e.to_string())?;
-        cola.encolar(&operacion).map_err(|e| e.to_string())?;
+        cola.encolar_idempotente(&operacion)
+            .map_err(|e| e.to_string())?
+    };
+
+    // Un reintento con la misma clave devuelve la operación original: no se
+    // duplica ni se vuelve a difundir el evento de pedido creado.
+    if guardada.id != id {
+        return Ok(guardada.id);
     }
 
     if tipo == "pedido_mostrador" {

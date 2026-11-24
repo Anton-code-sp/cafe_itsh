@@ -32,6 +32,7 @@ export function CapturePage() {
   const [loaded, setLoaded] = useState(false);
   const [foliosEnCola, setFoliosEnCola] = useState<string[]>([]);
   const [usandoCache, setUsandoCache] = useState(false);
+  const [menuSinActualizar, setMenuSinActualizar] = useState(false);
 
   const load = useCallback(() => {
     getMenu()
@@ -39,6 +40,7 @@ export function CapturePage() {
         setMenu(res.items);
         guardarInstantaneaMenu(res.items);
         setUsandoCache(false);
+        setMenuSinActualizar(false);
         setError(null);
       })
       .catch(() => {
@@ -56,7 +58,8 @@ export function CapturePage() {
               especial: false,
             })),
           );
-          setUsandoCache(etiquetaVigencia(cache) === "sin actualizar");
+          setUsandoCache(true);
+          setMenuSinActualizar(etiquetaVigencia(cache) === "sin actualizar");
           setError(null);
         } else {
           setError("No se pudo cargar el menú de hoy y no hay una copia local.");
@@ -128,7 +131,9 @@ export function CapturePage() {
             </>
           )}
           {usandoCache && (
-            <p className="mt-1 font-semibold">Menú sin actualizar: se usa la copia local.</p>
+            <p className="mt-1 font-semibold">
+              Menú desde la copia local{menuSinActualizar ? " · sin actualizar" : ""}.
+            </p>
           )}
         </div>
       )}
