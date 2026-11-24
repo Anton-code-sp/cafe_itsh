@@ -8,14 +8,35 @@ export interface SessionUser {
   rol: string;
 }
 
+/**
+ * `motivo` distingue dos errores con status 0 que antes eran indistinguibles:
+ * - `configuracion`: falta API_URL en el equipo (nunca debe generar un cobro local).
+ * - `red`: fetch() falló de verdad (único caso que autoriza encolar el cobro).
+ */
+export type MotivoApiError = "configuracion" | "red";
+
 export class ApiError extends Error {
   readonly status: number;
+  readonly motivo: MotivoApiError | null;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, motivo: MotivoApiError | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.motivo = motivo;
   }
+}
+
+/**
+ * Única fuente de verdad para decidir si una operación falló por falta de red.
+ * Se comprueba primero el `motivo`: un `ApiError(0)` de configuración NO debe
+ * enmascararse como caída de red aunque `navigator.onLine` sea false.
+ */
+export function esFalloDeRed(err: unknown): boolean {
+  if (err instanceof ApiError) return err.status === 0 && err.motivo === "red";
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
+  if (err instanceof TypeError) return true;
+  return err instanceof Error && /fetch|network/i.test(err.message);
 }
 
 export function getToken(): string | null {
@@ -114,6 +135,7 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
     throw new ApiError(
       0,
       "La conexión con la cafetería no está configurada en este equipo. Pide al administrador que la revise.",
+      "configuracion",
     );
   }
 
@@ -139,6 +161,7 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
     throw new ApiError(
       0,
       "Sin conexión con la cafetería. Revisa tu red e inténtalo de nuevo.",
+      "red",
     );
   }
 

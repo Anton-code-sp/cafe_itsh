@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  esFalloDeRed,
   getKitchenQueue,
   readyOrder,
   startOrder,
@@ -32,13 +33,6 @@ const EVENTOS_QUE_ACTUALIZAN = new Set([
   "cola.sincronizada",
   "conexion.cambiada",
 ]);
-
-/** Un fallo de red autoriza a dejar el cambio en la cola local. */
-function esFalloDeRed(err: unknown): boolean {
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
-  if (err instanceof TypeError) return true;
-  return err instanceof Error && /fetch|network/i.test(err.message);
-}
 
 export function KitchenPage() {
   const [orders, setOrders] = useState<KitchenOrder[]>([]);

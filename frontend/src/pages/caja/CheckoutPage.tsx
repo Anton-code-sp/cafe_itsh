@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowLeft, CheckCircle2 } from "lucide-react";
-import { createCounterOrder, ApiError } from "../../lib/api";
+import { createCounterOrder, esFalloDeRed } from "../../lib/api";
 import { useCajaCart } from "../../lib/caja-cart-context";
 import { formatCents, toCents } from "../../lib/money";
 import { CounterCart } from "../../components/counter/CounterCart";
@@ -22,15 +22,6 @@ interface ChargeSuccess {
 interface IdentificadorCobro {
   claveIdempotencia: string;
   folioLocal: string;
-}
-
-/** Sólo un fallo real de red autoriza a crear un cobro en la cola local. */
-function esFalloDeRed(err: unknown): boolean {
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
-  // fetch() rechaza con TypeError cuando no hay conexión; otros errores son
-  // fallos de la operación y deben mostrarse, no convertirse en cobros locales.
-  if (err instanceof TypeError) return true;
-  return err instanceof Error && /fetch|network/i.test(err.message);
 }
 
 export function CheckoutPage() {
@@ -97,7 +88,10 @@ export function CheckoutPage() {
       });
       clear();
     } catch (err) {
-      if (err instanceof ApiError || !esFalloDeRed(err)) {
+      // `api()` convierte TODO fallo de fetch en ApiError(0). La distinción
+      // entre "sin red" y "configuración faltante" vive en `esFalloDeRed`:
+      // sólo el primero autoriza a cobrar en la cola local (US1, Critical 1).
+      if (!esFalloDeRed(err)) {
         setError(err instanceof Error ? err.message : "No se pudo crear el pedido");
       } else {
         // Sin conexión: el cobro queda guardado localmente con el mismo folio.
