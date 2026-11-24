@@ -1,4 +1,4 @@
-# Verificación final — quickstarts 002–006
+# Verificación final — quickstarts 002–006 y 009
 
 **Fecha**: 2026-10-14
 **Rama**: `spec/006-order-tracking-notifications`
@@ -120,3 +120,97 @@ Postgres local) más la suite automatizada.
    demo final de Sprint 5 ante la patrocinadora.
 4. Los scripts de verificación viven fuera del repo
    (`%TEMP%\opencode\smoke-*.ps1`); no son parte del entregable.
+
+---
+
+# Verificación final — Sprint 009 (Escritorio offline-first)
+
+**Fecha**: 2026-11-23
+**Rama**: `spec/009-escritorio-tauri-offline`
+**Quickstart**: `specs/009-escritorio-tauri-offline/quickstart.md`
+**Contexto**: cierre de T048. Se ejecutaron todos los comandos del quickstart
+que son ejecutables en este entorno. Los escenarios 1–4 requieren la API
+desplegada en Render, Supabase, WebView2 y dos o tres clientes en la LAN;
+T045 (despliegue) está fuera de este lote por decisión del controlador, así que
+se registran como **pendientes de despliegue**, no como fallos.
+
+## Comandos ejecutados
+
+| Comando (directorio) | Resultado | Salida representativa |
+| --- | --- | --- |
+| `npm test` (`backend/`) | ✅ | `Test Files 31 passed (31)` / `Tests 211 passed (211)` |
+| `npm run typecheck` (`backend/`) | ✅ | `tsc --noEmit`, sin errores |
+| `npm run build` (`backend/`) | ✅ | `tsc -p tsconfig.json`, sin errores |
+| `npm run lint` (`frontend/`) | ✅ | `eslint .`, sin errores |
+| `npm run build` (`frontend/`) | ✅ | `✓ 2030 modules transformed`, `✓ built in 660ms` |
+| `npm run build` (`desktop/`) | ✅ | `✓ 2029 modules transformed`, `✓ built in 6.51s` |
+| `cargo test --manifest-path src-tauri/Cargo.toml` (`desktop/`) | ✅ | 11 destinos, **54 pruebas** en verde, 0 fallos |
+| `cargo check --manifest-path src-tauri/Cargo.toml --all-targets` | ✅ | `Finished dev profile ... in 2.31s`, sin advertencias |
+| `npm run tauri build` (`desktop/`) | ⚠️ | Compila `target\release\desktop.exe` en 4m35s; falla el **empaquetado MSI**: `Couldn't find a .ico icon` |
+
+Las 211 pruebas del backend incluyen las dos nuevas de T046 (validación de la
+cadena PostgreSQL de Supabase, `src/config/env.test.ts`). Las 54 pruebas Rust
+incluyen las tres nuevas de T047 (token largo/sin espacios, comparación sin
+coincidencias parciales y rechazo del token débil antes de enlazar,
+`tests/websocket_test.rs`).
+
+## Resultado de los escenarios del quickstart
+
+### Escenario 1 — Pedido de mostrador sin internet
+
+**Pendiente de despliegue y de entorno.** Requiere la app de escritorio abierta
+(en Windows con WebView2), desconectar el internet y dos clientes más en la LAN.
+En este entorno sólo se puede verificar la lógica local: `cargo test` cubre el
+guardado sin red con UUID y folio (`queue_offline`), la difusión de
+`pedido.creado` a los clientes (`websocket_events`) y la recepción concurrente
+(`concurrent_clients`). La latencia < 5 s y la visualización en pantalla no se
+pudieron medir sin la ventana real.
+
+### Escenario 2 — Reconexión y sincronización
+
+**Pendiente de despliegue.** Necesita la API de Render y Supabase para confirmar
+que los pedidos llegaron una sola vez. Evidencia local: `sync_test` (marcado
+`sincronizado` con la misma clave), `sync_retry` (reanudación sin duplicar) y
+`sync_lock` (una sola pasada concurrente), además de las pruebas de idempotencia
+del backend.
+
+### Escenario 3 — Conflicto de menú
+
+**Pendiente de despliegue.** Requiere editar el precio desde la web con internet
+y desde el escritorio sin él. Evidencia local: `sync_menu_conflict` (conflicto
+detectado, operación conservada, reintento sin sobrescribir) y el
+`ConflictDialog` del frontend verificado por `lint`/`build`.
+
+### Escenario 4 — Reintento interrumpido
+
+**Pendiente de despliegue.** Requiere cortar la conexión a mitad del envío contra
+la API real. Evidencia local: `sync_retry` y `syncService.test.ts` (mismo folio
+y una sola sincronización).
+
+## Criterios de éxito (SC-001 a SC-006)
+
+| Criterio | Estado |
+| --- | --- |
+| SC-001 — visibilidad en cocina < 5 s sin internet | Pendiente de despliegue/entorno (lógica local en verde) |
+| SC-002 — reconexión sin duplicados en la API | Pendiente de despliegue (pruebas locales en verde) |
+| SC-003 — reintento interrumpido sin pérdida | Pendiente de despliegue (pruebas locales en verde) |
+| SC-004 — flujo de mostrador sin asistencia ni errores de red | Pendiente de demo en la máquina anfitriona |
+| SC-005 — clientes con estados idénticos | Pendiente de entorno LAN (pruebas de concurrencia en verde) |
+| SC-006 — verificaciones existentes en verde + pruebas nuevas | ✅ 211 tests backend, 54 tests Rust, lint/build backend, frontend y desktop |
+
+## Hallazgos y pendientes
+
+1. **Empaquetado MSI**: `npm run tauri build` termina el binario de release
+   (`desktop\src-tauri\target\release\desktop.exe`) pero no genera el instalador:
+   Tauri pide un archivo `.ico` y `tauri.conf.json` declara
+   `bundle.targets: ["msi"]` sin `bundle.icon`. No se modificó la configuración
+   de Tauri (restricción de la tarea). Hace falta un icono `.ico` y declararlo,
+   o desactivar el objetivo MSI, antes de distribuir la app.
+2. **Demo en vivo**: sin WebView2 ni clientes LAN en este entorno no se pudieron
+   abrir `/admin`, `/caja` y `/cocina` en la ventana empaquetada, ni cronometrar
+   el escenario 1. Queda para la máquina anfitriona tras T045.
+3. **Despliegue (T045)**: Render y Supabase siguen sin configurarse; por eso los
+   cuatro escenarios de integración están marcados como pendientes y no como
+   fallos. El repo sólo contiene plantillas sin secretos (T046).
+4. El aviso `[PLUGIN_TIMINGS]` de Tailwind durante `npm run build` en `desktop/`
+   es informativo: el build termina con `✓ built`.
