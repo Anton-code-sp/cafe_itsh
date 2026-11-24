@@ -54,6 +54,10 @@ name = "sync_test"
 path = "tests/sync_test.rs"
 
 [[test]]
+name = "sync_retry"
+path = "tests/sync_retry.test.rs"
+
+[[test]]
 name = "websocket_test"
 path = "tests/websocket_test.rs"
 

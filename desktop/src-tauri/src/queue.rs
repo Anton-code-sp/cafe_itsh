@@ -308,6 +308,25 @@ impl ColaLocal {
             .map_err(|e| ErrorCola::Consultar(e.to_string()))
     }
 
+    /// Operaciones que quedaron `enviando` al interrumpirse una pasada.
+    /// `sync.rs` las devuelve a `en_cola` para reanudar el envío sin duplicar.
+    pub fn enviando(&self) -> Result<Vec<OperacionCola>, ErrorCola> {
+        let mut sentencia = self
+            .conexion
+            .prepare(
+                "SELECT id, clave_idempotencia, tipo, payload, estado, intentos,
+                        creado_en, sincronizado_en
+                 FROM cola_local WHERE estado = 'enviando'
+                 ORDER BY creado_en, id",
+            )
+            .map_err(|e| ErrorCola::Consultar(e.to_string()))?;
+        let filas = sentencia
+            .query_map([], fila_a_operacion)
+            .map_err(|e| ErrorCola::Consultar(e.to_string()))?;
+        filas.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| ErrorCola::Consultar(e.to_string()))
+    }
+
     /// Todas las operaciones, ordenadas por fecha de captura.
     pub fn todas(&self) -> Result<Vec<OperacionCola>, ErrorCola> {
         let mut sentencia = self

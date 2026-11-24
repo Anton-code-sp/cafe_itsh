@@ -30,6 +30,22 @@ impl Default for ConfigReintento {
     }
 }
 
+/// Constructor explícito para pruebas y para ajustes del entorno sin exponer
+/// los campos desde fuera del módulo.
+pub fn configuracion(intentos: usize, base_ms: u64) -> ConfigReintento {
+    ConfigReintento {
+        intentos: intentos.max(1),
+        base_ms,
+    }
+}
+
+/// Retroceso exponencial: `base_ms · 2^intento`, sin desbordar `u64`.
+pub fn espera_para_intento(config: &ConfigReintento, intento: usize) -> u64 {
+    config
+        .base_ms
+        .saturating_mul(1u64 << intento.min(u64::BITS as usize - 1))
+}
+
 /// Resultado de un envío, tal como lo entiende la cola local.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RespuestaApi {
@@ -109,6 +125,18 @@ pub async fn sincronizar_cola<C: ClienteApi>(
     let mut resumen = ResumenSync::default();
     let total_intentos = config.intentos.max(1);
 
+    // Reanudación (SC-003): si la app se cerró mientras la operación estaba
+    // `enviando`, nadie llegó a recibir la respuesta. La devolvemos a `en_cola`
+    // conservando su clave de idempotencia: el reenvío no crea un duplicado.
+    // Si otra pasada ya la reanudó, la transición inválida se ignora.
+    let interrumpidas: Vec<String> = {
+        let guarda = acceso_cola(cola)?;
+        guarda.enviando()?.into_iter().map(|op| op.id).collect()
+    };
+    for id in interrumpidas {
+        let _ = acceso_cola(cola)?.marcar_en_cola(&id);
+    }
+
     // Instantánea: una operación que agota sus reintentos vuelve a `en_cola`,
     // pero no debe reprocesarse en la misma pasada (si no, nunca termina).
     let pendientes: Vec<OperacionCola> = {
@@ -172,10 +200,7 @@ async fn sincronizar_una<C: ClienteApi>(
                     return Ok(());
                 }
                 // Retroceso exponencial: 500 ms, 1 s, 2 s… configurables en pruebas.
-                let espera = config
-                    .base_ms
-                    .saturating_mul(1u64 << intento.min(10));
-                sleep(Duration::from_millis(espera)).await;
+                sleep(Duration::from_millis(espera_para_intento(config, intento))).await;
             }
             Err(_) => {
                 // Un 4xx distinto de 409 no se reintenta, pero tampoco puede
