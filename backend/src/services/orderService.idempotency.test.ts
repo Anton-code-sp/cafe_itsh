@@ -195,8 +195,6 @@ describe("orderService idempotencia", () => {
     const primera = clientePrimeraCreacion();
     connectMock.mockResolvedValueOnce(primera as never);
 
-    claveRegistrada(pedidoMostrador);
-
     const primero = await createCounterOrder(
       4,
       [{ menuDiaId: 42, cantidad: 2 }],
@@ -204,6 +202,11 @@ describe("orderService idempotencia", () => {
       undefined,
       CLAVE,
     );
+
+    // El folio depende de la fecha de servicio; se registra el folio real
+    // generado en la primera llamada para que la prueba no dependa del día.
+    claveRegistrada({ ...pedidoMostrador, numero: primero.order.numero });
+
     const segundo = await createCounterOrder(
       4,
       [{ menuDiaId: 42, cantidad: 2 }],
