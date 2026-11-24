@@ -258,4 +258,48 @@ describe("orderService idempotencia", () => {
     expect(sqls).toContain("ROLLBACK");
     expect(sqls.some((sql) => sql.includes("INSERT INTO pedido_detalle"))).toBe(false);
   });
+
+  it("reintento interrumpido tras guardar devuelve el mismo folio sin duplicar", async () => {
+    claveNoRegistrada();
+    menuDisponible();
+    const primeraCreacion = clientePrimeraCreacion();
+    const client = { query: vi.fn(), release: vi.fn() };
+    let llamada = 0;
+    client.query.mockImplementation(async (...args: unknown[]) => {
+      llamada += 1;
+      const resultado = await primeraCreacion.query(args[0]);
+      if (llamada === 10) {
+        // El COMMIT ya ocurrió en la API, pero la respuesta se pierde en la red.
+        throw new TypeError("fetch failed: respuesta perdida");
+      }
+      return resultado;
+    });
+    connectMock.mockResolvedValueOnce(client as never);
+
+    await expect(
+      createCounterOrder(
+        4,
+        [{ menuDiaId: 42, cantidad: 2 }],
+        "100.00",
+        undefined,
+        CLAVE,
+      ),
+    ).rejects.toBeInstanceOf(TypeError);
+
+    // El reintento usa la MISMA clave: el backend resuelve por idempotencia.
+    claveRegistrada(pedidoMostrador);
+    const reintentado = await createCounterOrder(
+      4,
+      [{ menuDiaId: 42, cantidad: 2 }],
+      "100.00",
+      undefined,
+      CLAVE,
+    );
+
+    expect(reintentado.order.numero).toBe("MOS-20261123-0001");
+    expect(reintentado.reutilizado).toBe(true);
+    expect(connectMock).toHaveBeenCalledTimes(1, "el reintento no abre otra transacción");
+    const sqls = client.query.mock.calls.map(([sql]) => String(sql));
+    expect(sqls.filter((sql) => /INSERT INTO pedido\b/.test(sql))).toHaveLength(1);
+  });
 });
