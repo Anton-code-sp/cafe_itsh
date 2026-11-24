@@ -6,8 +6,38 @@ import {
   type KitchenOrder,
 } from "../../lib/api";
 import { OrderCard } from "../../components/kitchen/OrderCard";
+import {
+  anticipadosSinActualizar,
+  guardarAnticipados,
+  leerAnticipados,
+} from "../../../../desktop/src/lib/anticipadosCache";
+import {
+  encolarCambioEstadoCocina,
+  generarClaveIdempotencia,
+  pedidosEnColaParaCocina,
+  type AccionEstadoCocina,
+} from "../../../../desktop/src/lib/cola";
+import {
+  suscribirseAEventosLocales,
+  type EstadoWs,
+} from "../../lib/websocketLocal";
 
+/** Respaldos: se mantiene el sondeo de 4 s aunque el WebSocket esté activo. */
 const POLL_MS = 4_000;
+
+const EVENTOS_QUE_ACTUALIZAN = new Set([
+  "pedido.creado",
+  "pedido.actualizado",
+  "cola.sincronizada",
+  "conexion.cambiada",
+]);
+
+/** Un fallo de red autoriza a dejar el cambio en la cola local. */
+function esFalloDeRed(err: unknown): boolean {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
+  if (err instanceof TypeError) return true;
+  return err instanceof Error && /fetch|network/i.test(err.message);
+}
 
 export function KitchenPage() {
   const [orders, setOrders] = useState<KitchenOrder[]>([]);
@@ -17,17 +47,31 @@ export function KitchenPage() {
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
   const [failures, setFailures] = useState(0);
   const [now, setNow] = useState(() => Date.now());
+  const [estadoWs, setEstadoWs] = useState<EstadoWs>("sin_configuracion");
   const failRef = useRef(0);
 
   const refresh = useCallback(async (clearError = true) => {
     try {
       const res = await getKitchenQueue();
-      setOrders(res.orders);
+      // Copia de los anticipados para poder mostrarlos sin internet (T029).
+      guardarAnticipados(res.orders);
+      // Pedidos cobrados en el mostrador que aún no llegaron a la API: están
+      // en la cola compartida y deben verse al instante (T026).
+      const locales = await pedidosEnColaParaCocina().catch(() => []);
+      const visibles = new Set(res.orders.map((pedido) => pedido.numero));
+      setOrders([...res.orders, ...locales.filter((p) => !visibles.has(p.numero))]);
       if (clearError) setError(null);
       setLastUpdated(Date.now());
       failRef.current = 0;
       setFailures(0);
     } catch (err) {
+      const locales = await pedidosEnColaParaCocina().catch(() => []);
+      const anticipados = anticipadosSinActualizar(leerAnticipados());
+      const visibles = new Set(locales.map((pedido) => pedido.numero));
+      const recuperados: KitchenOrder[] = [
+        ...locales,
+        ...anticipados.filter((p) => !visibles.has(p.numero)),
+      ];
       failRef.current += 1;
       setFailures(failRef.current);
       setError(
@@ -35,6 +79,15 @@ export function KitchenPage() {
           prev ??
           (err instanceof Error ? err.message : "No se pudo actualizar la cola"),
       );
+      setOrders((prev) =>
+        recuperados.length > 0
+          ? recuperados
+          : prev.map((pedido) => ({
+              ...pedido,
+              sinActualizar: pedido.tipo === "anticipado" ? true : pedido.sinActualizar,
+            })),
+      );
+      if (recuperados.length > 0) setLastUpdated(Date.now());
     } finally {
       setLoaded(true);
     }
@@ -54,18 +107,51 @@ export function KitchenPage() {
     };
   }, [refresh]);
 
-  const handleAction = async (order: KitchenOrder, action: "start" | "ready") => {
+  useEffect(() => {
+    const cancelar = suscribirseAEventosLocales({
+      alEvento: (evento) => {
+        if (EVENTOS_QUE_ACTUALIZAN.has(evento.tipo)) void refresh();
+      },
+      alCambiarEstado: setEstadoWs,
+      // Al reconectar se pide el estado completo en vez de fiarse de un solo
+      // evento: cubre también los `Lagged` del canal de difusión.
+      alReconectar: () => {
+        void refresh();
+      },
+    });
+    return cancelar;
+  }, [refresh]);
+
+  const replicarCambio = (
+    pedidoId: string,
+    accion: AccionEstadoCocina,
+    claveIdempotencia: string,
+  ) =>
+    encolarCambioEstadoCocina(pedidoId, accion, { claveIdempotencia }).catch(
+      () => undefined,
+    );
+
+  const handleAction = async (order: KitchenOrder, action: AccionEstadoCocina) => {
     setBusyId(order.id);
     setError(null);
+    // La misma clave viaja a la API y a la cola: si el cambio ya se aplicó en
+    // línea, el reintento de sincronización no lo vuelve a hacer (T027).
+    const claveIdempotencia = generarClaveIdempotencia();
     try {
       if (action === "start") {
-        await startOrder(order.id);
+        await startOrder(order.id, claveIdempotencia);
       } else {
-        await readyOrder(order.id);
+        await readyOrder(order.id, claveIdempotencia);
       }
+      await replicarCambio(String(order.id), action, claveIdempotencia);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo actualizar el pedido");
+      if (esFalloDeRed(err)) {
+        await replicarCambio(String(order.id), action, claveIdempotencia);
+        setError("Cambio guardado en la cola local; se verá en las demás pantallas");
+      } else {
+        setError(err instanceof Error ? err.message : "No se pudo actualizar el pedido");
+      }
       await refresh(false);
     } finally {
       setBusyId(null);
@@ -80,9 +166,15 @@ export function KitchenPage() {
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-headline-md text-on-surface">Cola de cocina</h1>
-        <div className="flex items-center gap-2 text-sm">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-on-surface-variant">
             {orders.length} pedido{orders.length === 1 ? "" : "s"}
+          </span>
+          <span
+            role="status"
+            className="rounded-full bg-secondary-container px-2.5 py-1 text-caption font-bold text-on-secondary-container"
+          >
+            {estadoWs === "conectado" ? "en vivo · WebSocket" : "sondeo de respaldo · 4 s"}
           </span>
           {offline ? (
             <span role="status" className="font-semibold text-error">
@@ -129,8 +221,8 @@ export function KitchenPage() {
               key={order.id}
               order={order}
               busy={busyId === order.id}
-              onStart={() => handleAction(order, "start")}
-              onReady={() => handleAction(order, "ready")}
+              onStart={() => void handleAction(order, "start")}
+              onReady={() => void handleAction(order, "ready")}
             />
           ))}
         </div>

@@ -321,21 +321,33 @@ export interface KitchenOrder {
   horaRecoleccion: string | null;
   minutosEspera: number;
   items: Array<{ nombre: string; cantidad: number }>;
+  /** Copia local mostrada sin conexión (US2, T029). */
+  sinActualizar?: boolean;
+  /** Pedido de la cola local: aún no tiene id en la API (US2). */
+  soloLectura?: boolean;
 }
 
 export function getKitchenQueue(): Promise<{ orders: KitchenOrder[] }> {
   return api<{ orders: KitchenOrder[] }>("/kitchen/orders");
 }
 
-export function startOrder(id: number): Promise<{ order: { id: number; estado: string } }> {
+export function startOrder(
+  id: number,
+  idempotencyKey?: string,
+): Promise<{ order: { id: number; estado: string } }> {
   return api<{ order: { id: number; estado: string } }>(`/kitchen/orders/${id}/start`, {
     method: "POST",
+    idempotencyKey,
   });
 }
 
-export function readyOrder(id: number): Promise<{ order: { id: number; estado: string } }> {
+export function readyOrder(
+  id: number,
+  idempotencyKey?: string,
+): Promise<{ order: { id: number; estado: string } }> {
   return api<{ order: { id: number; estado: string } }>(`/kitchen/orders/${id}/ready`, {
     method: "POST",
+    idempotencyKey,
   });
 }
 

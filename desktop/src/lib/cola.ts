@@ -190,3 +190,138 @@ export function folioDeOperacion(operacion: OperacionEnCola): string | null {
     return null;
   }
 }
+
+/* ------------------------------------------------------------------------- *
+ * US2 — cambios de estado hechos en cocina
+ * ------------------------------------------------------------------------- */
+
+export type AccionEstadoCocina = "start" | "ready";
+
+export interface ResultadoCambioEstadoCocina {
+  id: string;
+  claveIdempotencia: string;
+  pedidoId: string;
+  accion: AccionEstadoCocina;
+  estado: string;
+}
+
+/**
+ * Replica en la cola compartida un cambio de estado de la cocina (T027).
+ *
+ * Se reutiliza la misma clave de idempotencia que se envió a la API: si el
+ * cambio ya se aplicó en línea, el reintento de la cola recibe un `200` y no
+ * vuelve a transicionar el pedido. Si no había internet, la operación queda
+ * pendiente y `websocket.rs` ya difundió `pedido.actualizado` al guardarla.
+ */
+export async function encolarCambioEstadoCocina(
+  pedidoId: string,
+  accion: AccionEstadoCocina,
+  opciones: { claveIdempotencia?: string } = {},
+): Promise<ResultadoCambioEstadoCocina> {
+  if (accion !== "start" && accion !== "ready") {
+    throw new Error("Acción de cocina no válida");
+  }
+  const claveIdempotencia = opciones.claveIdempotencia ?? generarClaveIdempotencia();
+  const estado = accion === "start" ? "En preparación" : "Listo";
+  const creadoEn = new Date().toISOString();
+  const payload = JSON.stringify({ pedidoId, accion, estado, registradoEn: creadoEn });
+  const idCliente = generarClaveIdempotencia();
+
+  const internals = tauri();
+  if (internals) {
+    const id = await internals.invoke<string>("encolar", {
+      claveIdempotencia,
+      tipo: "cambio_estado",
+      payload,
+    });
+    return {
+      id: id || idCliente,
+      claveIdempotencia,
+      pedidoId,
+      accion,
+      estado,
+    };
+  }
+
+  const guardadas = leerRespaldo();
+  if (!guardadas.some((op) => op.claveIdempotencia === claveIdempotencia)) {
+    escribirRespaldo([
+      ...guardadas,
+      {
+        id: idCliente,
+        claveIdempotencia,
+        tipo: "cambio_estado",
+        payload,
+        estado: "en_cola",
+        intentos: 0,
+        creadoEn,
+        sincronizadoEn: null,
+      },
+    ]);
+  }
+  return { id: idCliente, claveIdempotencia, pedidoId, accion, estado };
+}
+
+/* ------------------------------------------------------------------------- *
+ * US2 — lo que la cocina pinta cuando la API no responde
+ * ------------------------------------------------------------------------- */
+
+export interface PedidoLocalParaCocina {
+  id: number;
+  numero: string;
+  tipo: string;
+  estado: string;
+  clienteNombre: string | null;
+  creadoEn: string;
+  horaRecoleccion: string | null;
+  minutosEspera: number;
+  items: Array<{ nombre: string; cantidad: number }>;
+  sinActualizar?: boolean;
+  soloLectura?: boolean;
+}
+
+/** Id local negativo y estable para un pedido aún sin id en la API. */
+function idNegativo(texto: string): number {
+  let hash = 0;
+  for (let i = 0; i < texto.length; i += 1) {
+    hash = (hash * 31 + texto.charCodeAt(i)) | 0;
+  }
+  return -(Math.abs(hash) % 1_000_000) - 1;
+}
+
+interface PayloadPedidoLocal {
+  folioLocal?: string;
+  clienteNombre?: string | null;
+  registradoEn?: string;
+  items?: Array<{ nombre?: string; cantidad?: number }>;
+}
+
+/** Pedidos del mostrador todavía en la cola, listos para pintar en el KDS. */
+export async function pedidosEnColaParaCocina(): Promise<PedidoLocalParaCocina[]> {
+  const pendientes = await pedidosEnCola();
+  return pendientes.map((operacion) => {
+    let datos: PayloadPedidoLocal = {};
+    try {
+      datos = JSON.parse(operacion.payload) as PayloadPedidoLocal;
+    } catch {
+      datos = {};
+    }
+    const creadoEn = datos.registradoEn ?? operacion.creadoEn;
+    const edad = Date.now() - new Date(creadoEn).getTime();
+    return {
+      id: idNegativo(operacion.id),
+      numero: datos.folioLocal ?? folioDeOperacion(operacion) ?? operacion.id,
+      tipo: "mostrador",
+      estado: "Pendiente",
+      clienteNombre: datos.clienteNombre ?? null,
+      creadoEn,
+      horaRecoleccion: null,
+      minutosEspera: Number.isFinite(edad) ? Math.max(0, Math.floor(edad / 60_000)) : 0,
+      items: (datos.items ?? []).map((item) => ({
+        nombre: item.nombre ?? "Platillo",
+        cantidad: item.cantidad ?? 1,
+      })),
+      soloLectura: true,
+    };
+  });
+}

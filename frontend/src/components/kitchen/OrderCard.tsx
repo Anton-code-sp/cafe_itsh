@@ -54,6 +54,14 @@ export function OrderCard({ order, busy, onStart, onReady }: OrderCardProps) {
         {order.horaRecoleccion && (
           <span className="font-bold text-on-surface">· recoge {order.horaRecoleccion}</span>
         )}
+        {order.sinActualizar && (
+          <span
+            role="status"
+            className="rounded-full bg-secondary-container px-2.5 py-1 text-caption font-bold text-on-secondary-container"
+          >
+            sin actualizar
+          </span>
+        )}
       </div>
 
       {late ? (
@@ -78,7 +86,11 @@ export function OrderCard({ order, busy, onStart, onReady }: OrderCardProps) {
         ))}
       </ul>
 
-      {order.estado === "Listo" ? (
+      {order.soloLectura ? (
+        <p className="py-2 text-center text-sm text-on-surface-variant">
+          En cola local — se mostrará en cocina al sincronizarse
+        </p>
+      ) : order.estado === "Listo" ? (
         <p className="py-2 text-center text-sm text-on-surface-variant">
           Listo — en espera de caja
         </p>
