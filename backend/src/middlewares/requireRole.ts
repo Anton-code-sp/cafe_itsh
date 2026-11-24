@@ -8,7 +8,9 @@ export function requireRole(...roles: string[]) {
       return;
     }
     if (!roles.includes(req.user.rol)) {
-      next(forbidden("No tienes permiso para esta operación"));
+      // Mensaje claro y sin detalles internos: el cliente web (`usuario`) está
+      // autenticado pero no pertenece al personal del escritorio (US4, T044).
+      next(forbidden(`Tu rol ${req.user.rol} no tiene permiso para esta operación`));
       return;
     }
     next();
