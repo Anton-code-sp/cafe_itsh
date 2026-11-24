@@ -8,6 +8,7 @@ import {
   undoCounterOrder,
 } from "../services/orderService.js";
 import type { OrderItemInput } from "../services/orderService.js";
+import { CABECERA_IDEMPOTENCIA } from "../validations/orderSchemas.js";
 
 export async function createCounterOrderHandler(req: Request, res: Response): Promise<void> {
   const { clienteNombre, items, montoRecibido } = req.body as {
@@ -15,7 +16,7 @@ export async function createCounterOrderHandler(req: Request, res: Response): Pr
     items: OrderItemInput[];
     montoRecibido: number;
   };
-  const cabecera = req.headers["x-idempotency-key"];
+  const cabecera = req.headers[CABECERA_IDEMPOTENCIA];
   const clave = typeof cabecera === "string" ? cabecera : undefined;
   const result = clave
     ? await createCounterOrder(req.user!.id, items, montoRecibido, clienteNombre, clave)

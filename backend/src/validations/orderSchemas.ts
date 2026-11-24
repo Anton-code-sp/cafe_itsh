@@ -9,12 +9,18 @@ const menuItemSchema = z.object({
 });
 
 /**
- * Cabecera de idempotencia de la cola offline (specs/009). Express normaliza
- * los nombres de cabecera a minúsculas, por eso la clave va en minúsculas.
- * Es opcional para no romper a los clientes web que aún no la envían.
+ * Nombre canónico de la cabecera de idempotencia. Express normaliza los
+ * nombres a minúsculas; la validación, los controladores y las pruebas usan
+ * esta única constante para no escribirla en tres sitios distintos.
+ */
+export const CABECERA_IDEMPOTENCIA = "x-idempotency-key";
+
+/**
+ * Cabecera de idempotencia de la cola offline (specs/009). Es opcional para
+ * no romper a los clientes web que aún no la envían.
  */
 export const idempotencyHeadersSchema = z.object({
-  "x-idempotency-key": z
+  [CABECERA_IDEMPOTENCIA]: z
     .uuid({ error: "La cabecera X-Idempotency-Key debe ser un UUID válido" })
     .optional(),
 });

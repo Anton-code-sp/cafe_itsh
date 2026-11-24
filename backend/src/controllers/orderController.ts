@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { cancelOrder, createOrder, getOrder, quoteOrder } from "../services/orderService.js";
 import type { OrderItemInput } from "../services/orderService.js";
+import { CABECERA_IDEMPOTENCIA } from "../validations/orderSchemas.js";
 
 export async function quoteHandler(req: Request, res: Response): Promise<void> {
   const { items } = req.query as unknown as { items: OrderItemInput[] };
@@ -10,7 +11,7 @@ export async function quoteHandler(req: Request, res: Response): Promise<void> {
 
 export async function createOrderHandler(req: Request, res: Response): Promise<void> {
   const { items } = req.body as { items: OrderItemInput[] };
-  const cabecera = req.headers["x-idempotency-key"];
+  const cabecera = req.headers[CABECERA_IDEMPOTENCIA];
   const clave = typeof cabecera === "string" ? cabecera : undefined;
   // Se pasa como último argumento opcional para no romper a los clientes
   // web que todavía no envían la cabecera de idempotencia.
