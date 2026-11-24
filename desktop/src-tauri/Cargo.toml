@@ -4,6 +4,10 @@ version = "0.0.0"
 description = "Aplicación de escritorio offline-first para la cafetería"
 edition = "2021"
 rust-version = "1.77.2"
+# Los nombres de target se declaran a mano para conservar el archivo
+# `queue_offline.test.rs` que pide el plan (Cargo no acepta puntos en el nombre
+# derivado automáticamente del archivo).
+autotests = false
 
 # Tauri necesita este script para generar el contexto a partir de tauri.conf.json.
 [build-dependencies]
@@ -32,3 +36,23 @@ if-addrs = "0.15.0"
 name = "desktop"
 path = "src/main.rs"
 test = false
+
+[[test]]
+name = "queue_test"
+path = "tests/queue_test.rs"
+
+[[test]]
+name = "queue_offline"
+path = "tests/queue_offline.test.rs"
+
+[[test]]
+name = "session_test"
+path = "tests/session_test.rs"
+
+[[test]]
+name = "sync_test"
+path = "tests/sync_test.rs"
+
+[[test]]
+name = "websocket_test"
+path = "tests/websocket_test.rs"
