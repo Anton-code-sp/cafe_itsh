@@ -1,9 +1,10 @@
 # Despliegue en Railway (prueba de 30 días)
 
-## Estado: preparación parcial
+## Estado: listo para desplegar
 
-Listo: migraciones automáticas, seed, configuración de build/start y healthcheck.
-**Pendiente antes de subir**: decidir cómo se sirve la web (ver "Punto abierto").
+Listo: migraciones automáticas, seed, build del backend y del frontend, API que
+sirve la web compilada con fallback de SPA, healthcheck y configuración de
+inicio. Sólo faltan las variables de entorno y generar el dominio en Railway.
 
 ## Services
 
@@ -39,17 +40,13 @@ las cuentas operativas si las variables `SEED_*` están definidas.
 5. Networking → Generate Domain para obtener la URL pública de la API.
 6. Verificar `GET /api/health` en ese dominio.
 
-## Punto abierto: cómo servir la web
+## Cómo se sirve la web
 
-`frontend/src/lib/api.ts` llama a `/api/...` de forma relativa. Si la web se sirve
-en otro dominio distinto al de la API, esas peticiones darán 404. Hay dos salidas:
-
-- **Un solo servicio**: que el Express sirva `frontend/dist` con fallback a
-  `index.html` para rutas profundas. Requiere agregar middleware estático en
-  `backend/src/app.ts` y construir el frontend en el build.
-- **Dos servicios**: configurar una URL base de API en el build del frontend
-  (`VITE_API_BASE_URL`) y apuntar las peticiones a ella. El backend ya usa
-  `cors()` sin restricciones, así que el dominio cruzado funciona.
+`frontend/src/lib/api.ts` llama a `/api/...` de forma relativa, así que web y API
+comparten el mismo dominio. `backend/src/app.ts` sirve `frontend/dist` con
+fallback a `index.html` para rutas profundas, después de las rutas `/api`.
+`railway.json` construye backend y frontend antes de iniciar la API. No hace
+falta `VITE_API_BASE_URL` ni CORS especial.
 
 ## Escritorio
 
