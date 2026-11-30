@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
-import { LogOut, Menu, User, X, type LucideIcon } from "lucide-react";
+import { KeyRound, LogOut, Menu, User, X, type LucideIcon } from "lucide-react";
+import { debeMostrarCambioContrasena } from "../../lib/api";
 import { useAuth } from "../../lib/auth-context";
 
 export interface NavItem {
@@ -78,15 +79,33 @@ export function RoleNavDrawer({
     </div>
   ) : null;
 
-  const logoutButton = (
-    <button
-      type="button"
-      onClick={logout}
-      className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-label-md text-on-surface-variant transition-colors hover:bg-surface-container-high"
-    >
-      <LogOut className="h-5 w-5" aria-hidden />
-      Cerrar sesión
-    </button>
+  const accionesCuenta = (onNavigate?: () => void) => (
+    <>
+      {debeMostrarCambioContrasena(user?.rol) && (
+        <NavLink
+          to="/cambiar-contraseña"
+          onClick={onNavigate}
+          className={({ isActive }) =>
+            `flex min-h-11 items-center gap-3 rounded-lg px-3 text-label-md transition-colors ${
+              isActive
+                ? "bg-primary-container font-semibold text-on-primary-container"
+                : "text-on-surface-variant hover:bg-surface-container-high"
+            }`
+          }
+        >
+          <KeyRound className="h-5 w-5 shrink-0" aria-hidden />
+          Cambiar contraseña
+        </NavLink>
+      )}
+      <button
+        type="button"
+        onClick={logout}
+        className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-label-md text-on-surface-variant transition-colors hover:bg-surface-container-high"
+      >
+        <LogOut className="h-5 w-5" aria-hidden />
+        Cerrar sesión
+      </button>
+    </>
   );
 
   return (
@@ -101,7 +120,7 @@ export function RoleNavDrawer({
         <div className="flex-1 overflow-y-auto py-4">
           <NavList items={items} />
         </div>
-        <div className="border-t border-outline-variant p-3">{logoutButton}</div>
+        <div className="border-t border-outline-variant p-3">{accionesCuenta()}</div>
       </aside>
 
       {/* Drawer superpuesto (móvil <768 px) */}
@@ -132,7 +151,9 @@ export function RoleNavDrawer({
             <div className="flex-1 overflow-y-auto py-4">
               <NavList items={items} onNavigate={() => setOpen(false)} />
             </div>
-            <div className="border-t border-outline-variant p-3">{logoutButton}</div>
+            <div className="border-t border-outline-variant p-3">
+              {accionesCuenta(() => setOpen(false))}
+            </div>
           </aside>
         </div>
       )}

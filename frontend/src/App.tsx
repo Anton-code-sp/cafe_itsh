@@ -1,7 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./lib/auth";
 import { CartProvider } from "./lib/cart";
-import { esEscritorio } from "./lib/api";
+import { esEscritorio, ROLES_ESCRITORIO } from "./lib/api";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { SesionEscritorio } from "./components/SesionEscritorio";
 import { ConfiguracionEscritorio } from "./components/ConfiguracionEscritorio";
@@ -27,9 +27,6 @@ import { PaymentPage } from "./pages/clientes/checkout/PaymentPage";
 import { OrderConfirmPage } from "./pages/clientes/orders/OrderConfirmPage";
 import { MyOrdersPage } from "./pages/clientes/orders/MyOrdersPage";
 import { MyOrderDetailPage } from "./pages/clientes/orders/MyOrderDetailPage";
-
-/** Personal que puede entrar al escritorio; los clientes sólo usan la web. */
-const ROLES_ESCRITORIO = ["administrador", "cajero", "cocinero"];
 
 export default function App() {
   // Tauri sirve la interfaz por protocolo local (http://tauri.localhost), no

@@ -118,6 +118,18 @@ export function esEscritorio(): boolean {
   return tauri() !== null;
 }
 
+/** Personal que puede entrar al escritorio; los clientes sólo usan la web. */
+export const ROLES_ESCRITORIO = ["administrador", "cajero", "cocinero"];
+
+/**
+ * El enlace de cambio de contraseña aparece en los cuatro roles en la web y
+ * sólo en el personal operativo en Tauri, donde `usuario` no tiene escritorio.
+ */
+export function debeMostrarCambioContrasena(rol: string | null | undefined): boolean {
+  if (!rol) return false;
+  return !esEscritorio() || ROLES_ESCRITORIO.includes(rol);
+}
+
 export interface EstadoConfiguracion {
   listo: boolean;
   faltan: string[];
