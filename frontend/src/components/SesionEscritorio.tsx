@@ -6,17 +6,27 @@
  * el núcleo al arrancar, sin pedir un login nuevo. Si el rol no es del
  * personal, limpia la sesión y lleva a `/login` con un mensaje claro, sin
  * dejar al usuario en un bucle ni en una ruta inexistente.
+ *
+ * Fix round 2 (Important 3): este componente se monta fuera de `<Routes>`, así
+ * que también corre en `/privacidad` y `/login`. En esas rutas públicas se omite
+ * la validación: un alumno con sesión persistida debe poder leer la política sin
+ * que el escritorio lo desloguee ni lo saque de la página. En rutas protegidas
+ * el comportamiento no cambia.
  */
 import { useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth-context";
 import { getToken, registrarSesionEnEscritorio } from "../lib/api";
+
+const RUTAS_PUBLICAS = ["/login", "/privacidad"];
 
 export function SesionEscritorio() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
 
   useEffect(() => {
+    if (RUTAS_PUBLICAS.includes(pathname)) return;
     if (!user) return;
     const token = getToken();
     if (!token) return;
@@ -35,7 +45,7 @@ export function SesionEscritorio() {
     return () => {
       cancelado = true;
     };
-  }, [user, logout, navigate]);
+  }, [user, logout, navigate, pathname]);
 
   return null;
 }

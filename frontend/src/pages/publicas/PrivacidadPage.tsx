@@ -69,7 +69,7 @@ export function PrivacidadPage() {
         <Seccion titulo="Dónde se almacenan">
           <p>
             La información se guarda en una base de datos PostgreSQL administrada
-            en Railway/Supabase, y la API se ejecuta en Railway. No se almacenan
+            en Railway, y la API se ejecuta en Railway. No se almacenan
             datos de tarjetas bancarias: los pagos se registran en un sandbox de
             prueba.
           </p>
@@ -87,8 +87,12 @@ export function PrivacidadPage() {
             WebSocket de la red local; no contiene contraseñas. El escritorio
             mantiene además una cola SQLite con pedidos pendientes de sincronizar
             y cachés locales del menú, los pedidos anticipados y el carrito. Esos
-            datos se sincronizan con la API y permanecen en el equipo hasta que se
-            sincronizan o se cierra la sesión.
+            datos se sincronizan con la API y permanecen en el equipo: cerrar
+            sesión sólo elimina el token JWT y los datos básicos del usuario
+            (<Codigo>cafe_token</Codigo> y <Codigo>cafe_user</Codigo>), no borra
+            las cachés ni la cola. Para eliminarlos, el usuario puede hacerlo
+            desde la configuración del navegador (datos del sitio) o desde los
+            archivos locales de la aplicación.
           </p>
         </Seccion>
 
