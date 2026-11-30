@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Eye, EyeOff } from "lucide-react";
 import { useAuth } from "../../lib/auth-context";
 import { Button } from "../../components/ui/button";
@@ -120,6 +120,13 @@ export function LoginPage() {
         >
           ¿No tienes cuenta? Regístrate
         </button>
+
+        <Link
+          to="/privacidad"
+          className="flex min-h-11 items-center justify-center text-sm text-primary underline underline-offset-4 hover:text-on-primary-container"
+        >
+          Política de privacidad
+        </Link>
       </form>
     </main>
   );

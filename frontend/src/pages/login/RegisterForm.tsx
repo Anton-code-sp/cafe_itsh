@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../../lib/api";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -123,6 +124,13 @@ export function RegisterForm({ onRegistered }: Props) {
       >
         ¿Ya tienes cuenta? Inicia sesión
       </button>
+
+      <Link
+        to="/privacidad"
+        className="flex min-h-11 items-center justify-center text-sm text-primary underline underline-offset-4 hover:text-on-primary-container"
+      >
+        Política de privacidad
+      </Link>
     </form>
   );
 }
