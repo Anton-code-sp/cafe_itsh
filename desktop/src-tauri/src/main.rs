@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 //! Punto de entrada de la app de escritorio: ensambla la cola local, el
 //! servidor WebSocket de la LAN, la sincronización y la sesión del turno.
 
