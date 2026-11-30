@@ -1,0 +1,4 @@
+# Los scripts se ejecutan en contenedores Linux; siempre con LF.
+*.mjs text eol=lf
+*.sh text eol=lf
+Dockerfile text eol=lf
