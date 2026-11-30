@@ -6,14 +6,20 @@ vi.mock("../db/pool.js", () => ({
   pool: { query: vi.fn(), connect: vi.fn() },
 }));
 
-vi.mock("../services/changePasswordService.js", () => ({
-  changePassword: vi.fn(),
-}));
+vi.mock("../services/changePasswordService.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../services/changePasswordService.js")>();
+  // Se conserva la constante real del servicio; sólo se sustituye la función.
+  return { ...original, changePassword: vi.fn() };
+});
 
 import { createApp } from "../app.js";
 import { env } from "../config/env.js";
-import { unauthorized } from "../errors.js";
-import { changePassword } from "../services/changePasswordService.js";
+import { notFound, unauthorized } from "../errors.js";
+import {
+  MENSAJE_USUARIO_NO_ENCONTRADO,
+  MENSAJE_VERIFICACION,
+  changePassword,
+} from "../services/changePasswordService.js";
 
 const changePasswordMock = vi.mocked(changePassword);
 
@@ -94,14 +100,28 @@ describe("changePasswordRoutes", () => {
     expect(changePasswordMock).not.toHaveBeenCalled();
   });
 
-  it("contraseña actual incorrecta → 401 con mensaje claro", async () => {
-    changePasswordMock.mockRejectedValue(unauthorized("La contraseña actual es incorrecta"));
+  it("contraseña actual incorrecta → 401 con el mensaje real del servicio", async () => {
+    changePasswordMock.mockRejectedValue(unauthorized(MENSAJE_VERIFICACION));
 
     const res = await request(datosValidos, token(5));
 
     expect(res.status).toBe(401);
-    const body = (await res.json()) as { error: string };
-    expect(body.error).toBe("La contraseña actual es incorrecta");
+    const body = (await res.json()) as { error: string; stack?: string };
+    expect(body.error).toBe(MENSAJE_VERIFICACION);
+    expect(body.stack).toBeUndefined();
+    expect(JSON.stringify(body)).not.toContain("stack");
+  });
+
+  it("UPDATE sin filas afectadas → 404 sin stack en el cuerpo", async () => {
+    changePasswordMock.mockRejectedValue(notFound(MENSAJE_USUARIO_NO_ENCONTRADO));
+
+    const res = await request(datosValidos, token(5));
+
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as { error: string; stack?: string };
+    expect(body.error).toBe(MENSAJE_USUARIO_NO_ENCONTRADO);
+    expect(body.stack).toBeUndefined();
+    expect(JSON.stringify(body)).not.toContain("stack");
   });
 
   it("cualquier rol autenticado puede cambiar su contraseña", async () => {

@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { login } from "../services/authService.js";
 import { isAllowedEmailDomain } from "../config/env.js";
 import { registerClient } from "../services/userService.js";
+import { changePassword } from "../services/changePasswordService.js";
 import { badRequest } from "../errors.js";
 
 export async function loginHandler(req: Request, res: Response): Promise<void> {
@@ -23,4 +24,14 @@ export async function registerHandler(req: Request, res: Response): Promise<void
 
   const user = await registerClient(nombre, correo, password);
   res.status(201).json(user);
+}
+
+export async function changePasswordHandler(req: Request, res: Response): Promise<void> {
+  const { passwordActual, passwordNueva } = req.body as {
+    passwordActual: string;
+    passwordNueva: string;
+  };
+
+  await changePassword(req.user!.id, passwordActual, passwordNueva);
+  res.status(200).json({ ok: true });
 }

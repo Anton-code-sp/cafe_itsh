@@ -94,6 +94,18 @@ describe("changePassword", () => {
     expect(queryMock).toHaveBeenCalledTimes(1);
   });
 
+  it("UPDATE sin filas afectadas → 404 en vez de responder éxito", async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [filaUsuario()], rowCount: 1 } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 } as never);
+
+    await expect(changePassword(7, "PasswordActual1", "NuevaPassword123")).rejects.toMatchObject({
+      status: 404,
+    });
+
+    expect(queryMock).toHaveBeenCalledTimes(2);
+  });
+
   it("los errores de contraseña actual y usuario inexistente usan el mismo mensaje", async () => {
     queryMock.mockResolvedValueOnce({ rows: [], rowCount: 0 } as never);
     const e1 = await changePassword(99, "PasswordActual1", "NuevaPassword123").catch((e) => e);
