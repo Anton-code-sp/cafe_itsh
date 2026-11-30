@@ -6,6 +6,7 @@ vi.mock("../db/pool.js", () => ({
 
 import { pool } from "../db/pool.js";
 import {
+  copiarMenuDia,
   getMenuByDate,
   getMenuDayAdmin,
   publishMenuDay,
@@ -196,5 +197,49 @@ describe("menuService publicación y edición (admin)", () => {
 
     const itemsSql = queryMock.mock.calls[1][0] as string;
     expect(itemsSql).toContain("p.activo AS disponible_en_catalogo");
+  });
+});
+
+describe("menuService.copiarMenuDia (repetir menú)", () => {
+  beforeEach(() => {
+    queryMock.mockReset();
+  });
+
+  it("copia de origen a destino → INSERT parametrizado y conteos", async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ total: 3 }], rowCount: 1 } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: 2 } as never);
+
+    const conteo = await copiarMenuDia("2026-10-13", "2026-10-14");
+
+    expect(conteo).toEqual({ copiados: 2, omitidos: 1 });
+
+    const [countSql, countParams] = queryMock.mock.calls[0] as [string, unknown[]];
+    expect(countSql).toContain("COUNT(*)");
+    expect(countParams).toEqual(["2026-10-13"]);
+
+    const [sql, params] = queryMock.mock.calls[1] as [string, unknown[]];
+    expect(sql).toContain("INSERT INTO menu_dia (fecha, platillo_id, precio, disponible, especial)");
+    expect(sql).toContain("SELECT $2, platillo_id, precio, disponible, especial");
+    expect(sql).toContain("WHERE fecha = $1");
+    expect(sql).toContain("ON CONFLICT (fecha, platillo_id) DO NOTHING");
+    expect(params).toEqual(["2026-10-13", "2026-10-14"]);
+  });
+
+  it("misma fecha origen y destino → 400 sin tocar la BD", async () => {
+    await expect(copiarMenuDia("2026-10-13", "2026-10-13")).rejects.toMatchObject({
+      status: 400,
+    });
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+
+  it("fechas con formato inválido → 400 sin tocar la BD", async () => {
+    await expect(copiarMenuDia("13/10/2026", "2026-10-14")).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(copiarMenuDia("2026-10-13", "2026-02-30")).rejects.toMatchObject({
+      status: 400,
+    });
+    expect(queryMock).not.toHaveBeenCalled();
   });
 });

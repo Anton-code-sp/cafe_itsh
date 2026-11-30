@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 import {
+  copiarMenuDia,
   getMenuDayAdmin,
   publishMenuDay,
   updateMenuDayRow,
@@ -20,6 +21,15 @@ export async function publishMenuDayHandler(req: Request, res: Response): Promis
   };
   const row = await publishMenuDay(fecha, platilloId, precio, especial ?? false);
   res.status(201).json(row);
+}
+
+export async function copyMenuDayHandler(req: Request, res: Response): Promise<void> {
+  const { fechaOrigen, fechaDestino } = req.body as {
+    fechaOrigen: string;
+    fechaDestino: string;
+  };
+  const conteo = await copiarMenuDia(fechaOrigen, fechaDestino);
+  res.status(200).json(conteo);
 }
 
 export async function updateMenuDayRowHandler(req: Request, res: Response): Promise<void> {

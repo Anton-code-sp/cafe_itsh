@@ -118,4 +118,62 @@ describe("/api/admin/menu-day (permisos admin)", () => {
     expect(res.status).toBe(400);
     expect(queryMock).not.toHaveBeenCalled();
   });
+
+  it("POST /copy como cocinero → 403", async () => {
+    const res = await fetch(`${base}/api/admin/menu-day/copy`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${tokenFor("cocinero")}`,
+      },
+      body: JSON.stringify({ fechaOrigen: "2026-10-13", fechaDestino: "2026-10-14" }),
+    });
+    expect(res.status).toBe(403);
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+
+  it("POST /copy como admin con fechas iguales → 400", async () => {
+    const res = await fetch(`${base}/api/admin/menu-day/copy`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${tokenFor("administrador")}`,
+      },
+      body: JSON.stringify({ fechaOrigen: "2026-10-13", fechaDestino: "2026-10-13" }),
+    });
+    expect(res.status).toBe(400);
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+
+  it("POST /copy como admin con fecha inválida → 400", async () => {
+    const res = await fetch(`${base}/api/admin/menu-day/copy`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${tokenFor("administrador")}`,
+      },
+      body: JSON.stringify({ fechaOrigen: "13-10-2026", fechaDestino: "2026-10-14" }),
+    });
+    expect(res.status).toBe(400);
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+
+  it("POST /copy como admin → 200 con conteos", async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ total: 3 }], rowCount: 1 } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: 2 } as never);
+
+    const res = await fetch(`${base}/api/admin/menu-day/copy`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${tokenFor("administrador")}`,
+      },
+      body: JSON.stringify({ fechaOrigen: "2026-10-13", fechaDestino: "2026-10-14" }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { copiados: number; omitidos: number };
+    expect(body).toEqual({ copiados: 2, omitidos: 1 });
+  });
 });

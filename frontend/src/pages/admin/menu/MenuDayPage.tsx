@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
-import { esFalloDeRed, getDishes, getMenuDay, updateMenuDayRow } from "../../../lib/api";
+import {
+  copiarMenuDia,
+  esFalloDeRed,
+  getDishes,
+  getMenuDay,
+  updateMenuDayRow,
+} from "../../../lib/api";
 import { encolarCambioMenu } from "../../../../../desktop/src/lib/cola";
 import type { Dish, MenuDayRow } from "../../../lib/api";
 import { Button } from "../../../components/ui/button";
 import { PublishDishDialog } from "../../../components/menu/PublishDishDialog";
 
-function localDate(): string {
+function localDate(dias = 0): string {
   const d = new Date();
+  d.setDate(d.getDate() + dias);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
@@ -18,6 +25,10 @@ export function MenuDayPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [fechaOrigen, setFechaOrigen] = useState(localDate());
+  const [fechaDestino, setFechaDestino] = useState(localDate(1));
+  const [copiando, setCopiando] = useState(false);
+  const [avisoCopia, setAvisoCopia] = useState<string | null>(null);
 
   const load = useCallback(() => {
     getMenuDay(fecha)
@@ -64,6 +75,21 @@ export function MenuDayPage() {
     }
   }
 
+  async function repetirMenu() {
+    setAvisoCopia(null);
+    setCopiando(true);
+    try {
+      const { copiados, omitidos } = await copiarMenuDia(fechaOrigen, fechaDestino);
+      setError(null);
+      setAvisoCopia(`${copiados} copiados, ${omitidos} ya existentes.`);
+      if (fechaDestino === fecha) load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo repetir el menú");
+    } finally {
+      setCopiando(false);
+    }
+  }
+
   function savePrecio(id: number, valor: string) {
     const num = Number(valor);
     if (valor === "" || Number.isNaN(num) || num < 0) {
@@ -96,12 +122,56 @@ export function MenuDayPage() {
         </div>
       </div>
 
+      <div className="mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-outline-variant bg-surface-container-low p-3">
+        <div className="flex flex-col gap-1">
+          <label className="text-sm font-medium" htmlFor="md-origen">
+            Repetir desde
+          </label>
+          <input
+            id="md-origen"
+            type="date"
+            value={fechaOrigen}
+            onChange={(e) => setFechaOrigen(e.target.value)}
+            className="h-11 rounded-md border border-outline bg-white px-3 text-sm focus:border-primary focus:ring-2 focus:ring-primary/25 focus:outline-none"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <label className="text-sm font-medium" htmlFor="md-destino">
+            Copiar a
+          </label>
+          <input
+            id="md-destino"
+            type="date"
+            value={fechaDestino}
+            onChange={(e) => setFechaDestino(e.target.value)}
+            className="h-11 rounded-md border border-outline bg-white px-3 text-sm focus:border-primary focus:ring-2 focus:ring-primary/25 focus:outline-none"
+          />
+        </div>
+        <Button
+          variant="secondary"
+          onClick={() => void repetirMenu()}
+          disabled={copiando}
+          className="min-h-11"
+        >
+          {copiando ? "Copiando…" : "Repetir menú"}
+        </Button>
+      </div>
+
       {error && (
         <p
           role="alert"
           className="mb-4 rounded-md bg-error-container p-3 text-sm text-on-error-container"
         >
           {error}
+        </p>
+      )}
+
+      {avisoCopia && (
+        <p
+          role="status"
+          className="mb-4 rounded-md bg-primary-container p-3 text-sm text-on-primary-container"
+        >
+          {avisoCopia}
         </p>
       )}
 

@@ -325,6 +325,22 @@ export function updateMenuDayRow(id: number, body: MenuDayChanges): Promise<Menu
   return api<MenuDayRow>(`/admin/menu-day/${id}`, { method: "PATCH", body });
 }
 
+export interface CopiarMenuDiaResultado {
+  copiados: number;
+  omitidos: number;
+}
+
+/** Repite el menú de una fecha en otra; los platillos ya publicados se conservan. */
+export function copiarMenuDia(
+  fechaOrigen: string,
+  fechaDestino: string,
+): Promise<CopiarMenuDiaResultado> {
+  return api<CopiarMenuDiaResultado>("/admin/menu-day/copy", {
+    method: "POST",
+    body: { fechaOrigen, fechaDestino },
+  });
+}
+
 export interface OrderItemInput {
   menuDiaId: number;
   cantidad: number;

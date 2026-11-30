@@ -1,5 +1,6 @@
 import { Router } from "express";
 import {
+  copyMenuDayHandler,
   getMenuDayHandler,
   publishMenuDayHandler,
   updateMenuDayRowHandler,
@@ -8,6 +9,7 @@ import { authenticate } from "../middlewares/authenticate.js";
 import { requireRole } from "../middlewares/requireRole.js";
 import { validate } from "../middlewares/validate.js";
 import {
+  copyMenuDaySchema,
   fechaQuerySchema,
   idParamSchema,
   publishMenuDaySchema,
@@ -19,6 +21,7 @@ export const menuDayRouter = Router();
 menuDayRouter.use(authenticate, requireRole("administrador"));
 
 menuDayRouter.get("/", validate("query", fechaQuerySchema), getMenuDayHandler);
+menuDayRouter.post("/copy", validate("body", copyMenuDaySchema), copyMenuDayHandler);
 menuDayRouter.post("/", validate("body", publishMenuDaySchema), publishMenuDayHandler);
 menuDayRouter.patch(
   "/:id",

@@ -47,6 +47,53 @@ export interface MenuDayRow {
   disponible_en_catalogo: boolean;
 }
 
+/** Acepta sólo fechas ISO reales (rechaza, p. ej., 2026-02-30). */
+function esFechaIsoValida(valor: string): boolean {
+  if (typeof valor !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return false;
+  const [anio, mes, dia] = valor.split("-").map(Number);
+  const fecha = new Date(Date.UTC(anio, mes - 1, dia));
+  return (
+    fecha.getUTCFullYear() === anio &&
+    fecha.getUTCMonth() === mes - 1 &&
+    fecha.getUTCDate() === dia
+  );
+}
+
+/**
+ * Repite el menú de una fecha en otra sin borrar lo ya publicado en el destino:
+ * `ON CONFLICT DO NOTHING` conserva los platillos existentes. Devuelve cuántas
+ * filas se copiaron y cuántas se omitieron por ya estar en el destino.
+ */
+export async function copiarMenuDia(
+  fechaOrigen: string,
+  fechaDestino: string,
+): Promise<{ copiados: number; omitidos: number }> {
+  if (!esFechaIsoValida(fechaOrigen) || !esFechaIsoValida(fechaDestino)) {
+    throw badRequest("Las fechas deben ser válidas y tener el formato YYYY-MM-DD");
+  }
+  if (fechaOrigen === fechaDestino) {
+    throw badRequest("La fecha origen y la fecha destino deben ser distintas");
+  }
+
+  const { rows: conteo } = await pool.query<{ total: number | string }>(
+    `SELECT COUNT(*)::int AS total FROM menu_dia WHERE fecha = $1`,
+    [fechaOrigen],
+  );
+  const totalOrigen = Number(conteo[0]?.total ?? 0);
+
+  const { rowCount } = await pool.query(
+    `INSERT INTO menu_dia (fecha, platillo_id, precio, disponible, especial)
+     SELECT $2, platillo_id, precio, disponible, especial
+       FROM menu_dia
+      WHERE fecha = $1
+      ON CONFLICT (fecha, platillo_id) DO NOTHING`,
+    [fechaOrigen, fechaDestino],
+  );
+
+  const copiados = rowCount ?? 0;
+  return { copiados, omitidos: Math.max(0, totalOrigen - copiados) };
+}
+
 export async function getMenuDayAdmin(
   fecha?: string,
 ): Promise<{ fecha: string; items: MenuDayRow[] }> {

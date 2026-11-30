@@ -61,6 +61,16 @@ export const updateMenuDayRowSchema = z
     error: "Debe indicar al menos un campo a actualizar",
   });
 
+export const copyMenuDaySchema = z
+  .object({
+    fechaOrigen: fechaSchema,
+    fechaDestino: fechaSchema,
+  })
+  .refine((obj) => obj.fechaOrigen !== obj.fechaDestino, {
+    error: "Las fechas origen y destino deben ser distintas",
+    path: ["fechaDestino"],
+  });
+
 export const fechaQuerySchema = z.object({
   fecha: fechaSchema.optional(),
 });
