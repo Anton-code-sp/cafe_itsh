@@ -93,6 +93,8 @@ export function cambiarContrasena(
   return api<void>("/auth/change-password", {
     method: "POST",
     body: { passwordActual, passwordNueva },
+    // Un 401 aquí significa "contraseña actual incorrecta", no sesión caducada.
+    mantenerSesionEn401: true,
   });
 }
 
@@ -101,6 +103,8 @@ interface ApiOptions {
   body?: unknown;
   /** UUID generado en el cliente; se reutiliza en los reintentos de la cola. */
   idempotencyKey?: string;
+  /** Un 401 propio del endpoint (credenciales incorrectas) no cierra la sesión. */
+  mantenerSesionEn401?: boolean;
 }
 
 interface TauriInternals {
@@ -207,7 +211,7 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
     );
   }
 
-  if (res.status === 401) {
+  if (res.status === 401 && !options.mantenerSesionEn401) {
     clearSession();
     if (!window.location.pathname.startsWith("/login")) {
       window.location.href = "/login";
