@@ -31,7 +31,7 @@ SEED_COCINERO_PASSWORD=<mínimo 8 caracteres>
 4. En Settings → Deploy → **Pre-deploy Command**:
 
 ```bash
-node /app/backend/scripts/applyMigrations.mjs && cd /app/backend && npm run seed && node /app/backend/dist/scripts/updatePasswords.js
+sh /app/backend/scripts/predeploy.sh
 ```
 
 Ese script aplica `001` (sólo si la base está vacía), `002`, `003` y `004`, y crea
