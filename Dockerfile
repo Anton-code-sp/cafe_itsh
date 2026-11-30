@@ -24,6 +24,7 @@ ENV NODE_ENV=production
 
 COPY --from=construccion /app/backend ./backend
 COPY --from=construccion /app/frontend/dist ./frontend/dist
+COPY migrations ./migrations
 
 EXPOSE 3001
 CMD ["npm", "start", "--prefix", "backend"]
