@@ -115,11 +115,12 @@ Postgres local) más la suite automatizada.
    queda desactivado a propósito (002 V5) y un platillo de prueba queda
    inactivo (003 V2); el menú del día puede conservar filas publicadas por
    los smokes (comportamiento esperado: no hay limpieza automática).
-3. **Pendiente de demo en navegador** (usuario): demo visual de los
-   quickstarts con interfaz, T017 de `specs/007-ui-foundation/tasks.md` y
-   demo final de Sprint 5 ante la patrocinadora.
-4. Los scripts de verificación viven fuera del repo
-   (`%TEMP%\opencode\smoke-*.ps1`); no son parte del entregable.
+3. **Demo en navegador** (usuario): resuelta en el cierre v1.0.1 con la
+   demostración funcional final registrada en `docs/acta-cierre-demo.pdf`
+   (login, health, menú y `/privacidad` en `200`, quickstarts y evidencias QA).
+4. Los scripts de verificación `smoke-*.ps1` referidos arriba no están en el
+   repo (nota histórica); la verificación del cierre se hizo con los comandos
+   `npm`/`cargo` de la sección "Cierre v1.0.1" al final de este documento.
 
 ---
 
@@ -255,3 +256,59 @@ anterior, que corresponde al cierre de T048) son:
 
 El detalle de cada hallazgo, decisiones y preocupaciones está en
 `.superpowers/sdd/sdd-plan/final-fix-report.md`.
+
+---
+
+# Cierre v1.0.1 — verificación definitiva (2026-11-30)
+
+**Rama**: `master` · **Tag**: `v1.0.1` · **Entorno**: Railway + PostgreSQL
+administrado · **Producción**: https://api-production-380e9f1c.up.railway.app
+
+Verificación fresca ejecutada en el cierre del MVP. Sustituye, como referencia
+definitiva, a las tablas históricas anteriores (eran de ramas `spec/00N-*`).
+
+## Comandos ejecutados
+
+| Verificación | Comando | Resultado |
+|---|---|---|
+| Pruebas backend | `cd backend && npm test` | ✅ **257/257** en 40 archivos, 0 fallos |
+| Tipos backend | `cd backend && npm run typecheck` | ✅ `tsc --noEmit` sin errores |
+| Build backend | `cd backend && npm run build` | ✅ |
+| Lint frontend | `cd frontend && npm run lint` | ✅ `eslint .` sin errores |
+| Build frontend | `cd frontend && npm run build` | ✅ `tsc -b && vite build` |
+| Build escritorio | `cd desktop && npm run build` | ✅ CSS del bundle 33.73 kB (`@source`) |
+| Instalador MSI | `desktop/installer/CafeteriaITSH_1.0.0_x64.msi` | ✅ existe, SHA-256 `18A60E0D…48B708832` |
+
+## Comprobaciones HTTP contra producción
+
+| petición | resultado |
+|---|---|
+| `GET /api/health` | `200 {"status":"ok"}` |
+| `POST /api/auth/login` (admin@itsx.mx) | `200` + JWT |
+| `GET /api/menu` (con JWT) | `200` |
+| `GET /privacidad` (web y escritorio) | `200` |
+| `POST /api/admin/menu-day/copy` (destino lleno) | `200` `{"copiados":0,"omitidos":56}` — no duplica |
+
+## Datos y migraciones
+
+- Migraciones `001`–`005` aplicadas en orden; `005_platillo_nombre_unico.sql`
+  crea `uq_platillo_nombre UNIQUE(nombre)` antes del seed.
+- `backend/scripts/predeploy.sh` (migraciones + seed idempotente + rehash) se
+  ejecuta como `preDeployCommand` (`sh /app/backend/scripts/predeploy.sh`).
+- Catálogo: 10 platillos, 10 nombres distintos; menú `2026-12-01`: 10
+  platillos variados, 10 nombres distintos.
+- Consulta de trazabilidad: `docs/evidencias/consulta-evidencia.sql`.
+
+## Evidencias y acta
+
+- `docs/evidencias/`: 7 fichas `qa-*.png`, 4 salidas `qa-NN-*-test.txt` y la
+  consulta SQL (expediente académico local, no versionado en GitHub).
+- `docs/acta-cierre-demo.pdf`: acta de cierre y demostración funcional.
+- `docs/expediente-entrega.md`: inventario de los 22 archivos locales y los
+  últimos pasos manuales (publicar Notion, subir a Moodle, firma).
+
+## Alcance congelado (siguiente entrega, no pendiente del MVP)
+
+Pasarela de pago real, pruebas E2E y de carga, métricas del piloto y validación
+en la LAN del plantel con WebView2 y 2–3 clientes. Quedan documentados en
+`docs/expediente-entrega.md`; no bloquean el cierre de la v1.0.1.

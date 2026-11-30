@@ -27,9 +27,22 @@ sprint es un subconjunto trazable de ella (historias, FRs y criterios).
 | 3 | 5–6 (2026-11-10 → 11-23) | `specs/004-advance-orders-payment/` | US2 | Flujo alumno: menú → pedido → pago anticipado |
 | 4 | 7–8 (2026-11-24 → 12-07) | `specs/005-counter-kitchen/` | US3 + US4 | Cajero captura mostrador; cocina procesa en pantalla |
 | 5 | 9–10 (2026-12-08 → 12-21) | `specs/006-order-tracking-notifications/` | US5 + pulido | Notificación de pedido listo + demo completa |
-| 7 | 11 (2026-11-23) | `specs/009-escritorio-tauri-offline/` | US1–US4 de 009 | Escritorio offline-first (pendiente de despliegue y demo) |
+| 7 | 11 (2026-11-23 → cierre 11-30) | `specs/009-escritorio-tauri-offline/` | US1–US4 de 009 | ✅ Escritorio offline-first desplegado en Railway + MSI |
 
 > Las fechas son estimadas; se ajustan al calendario real del plantel.
+
+## Cierre del proyecto (v1.0.1 — 2026-11-30)
+
+**Estado general: ✅ TERMINADO.** Los sprints 1–5 y el sprint 7 están cerrados;
+el MVP quedó desplegado en Railway, con app de escritorio Tauri offline-first,
+257 pruebas en verde, evidencias QA, acta de cierre y expediente de entrega.
+Las demos de navegador de los sprints 3–5 se integraron en la demostración
+funcional final registrada en `docs/acta-cierre-demo.pdf` y
+`docs/verificacion-final.md`. El detalle de versión está en `docs/versiones.md`;
+el inventario de entrega y los últimos pasos manuales (publicar Notion, subir a
+Moodle, firma de la patrocinadora) en `docs/expediente-entrega.md`. El trabajo
+post-MVP (pasarela real, E2E/carga, métricas de piloto, validación en LAN) está
+congelado como siguiente entrega y no forma parte de este cierre.
 
 ### Feature transversal — Base de diseño (`specs/007-ui-foundation/`)
 
@@ -159,7 +172,7 @@ verde, typecheck backend + build/lint frontend OK, quickstart verificado a
 nivel API (V1–V7: cotización, flujo completo con folio `PED-…` y pago
 `Pagado`, ventana de 10 min con rechazo 409, pago no confirmado se queda
 `Pendiente`, platillo no disponible 409, cancelaciones, permisos 401/403/404
-y validaciones 400). Demo en navegador pendiente.
+y validaciones 400). Demo integrada en la demostración funcional final (acta v1.0.1).
 
 ---
 
@@ -199,7 +212,7 @@ verificado a nivel API (V1–V7: captura/cobro de mostrador con folio `MOS-…` 
 pago `efectivo`, deshacer → `Cancelado` y `409` al repetir, cola FIFO con
 anticipados + mostrador y alumno pendiente ausente, `start`/`ready` con `409`
 en transiciones inválidas, permisos `403` cruzados incluyendo alumno).
-CTA ≥ 44 px verificados en `/caja` y `/cocina`. Demo en navegador pendiente.
+CTA ≥ 44 px verificados en `/caja` y `/cocina`. Demo integrada en la demostración funcional final (acta v1.0.1).
 
 ---
 
@@ -234,7 +247,7 @@ verde, typecheck + build backend OK, lint + build frontend OK; quickstarts
 con fila enviada y log, reporte admin consistente vs SQL, cancelaciones
 `409` en estados protegidos, permisos `401`/`403`/`404`/`400`; registro con
 validación de dominio institucional — fix `36c8903`). CTA ≥ 44 px
-verificados. Demo en navegador pendiente.
+verificados. Demo integrada en la demostración funcional final (acta v1.0.1).
 
 ---
 
@@ -242,11 +255,13 @@ verificados. Demo en navegador pendiente.
 
 **Feature**: `specs/009-escritorio-tauri-offline/`
 **Diseño**: `docs/superpowers/specs/2026-11-23-escritorio-tauri-offline-first-design.md`
-**Estado**: 🟡 Código implementado y verificado (T001–T044 y cierre T046–T050,
-2026-11-23); pendiente de despliegue (T045) y de demo con la patrocinadora.
+**Estado**: ✅ **Completado (cierre v1.0.1, 2026-11-30)** — T001–T050. Despliegue
+real (T045) en **Railway** con PostgreSQL administrado (decisión final en lugar
+de Render/Supabase), migraciones `001`–`005` aplicadas por `predeploy.sh`,
+instalador MSI con icono propio y build de release sin consola.
 
 Objetivo: mostrador operativo sin internet, cocina en vivo por la red local y
-sincronización sin duplicados, con API en Render y base en Supabase.
+sincronización sin duplicados, con API en Railway y base PostgreSQL administrada.
 
 **Entra**: app Tauri para todo el personal, cola SQLite compartida, WebSocket
 local, clave de idempotencia, aviso de reconexión, conflicto de menú y despliegue.
@@ -255,19 +270,20 @@ para clientes, Supabase Auth/Realtime.
 
 Criterios: `specs/009-escritorio-tauri-offline/spec.md` (SC-001 a SC-006).
 
-**Verificación**: 211 tests backend, 54 tests Rust, `cargo check --all-targets`
-y lint/build de backend, frontend y desktop en verde. Resultados del quickstart,
-escenarios pendientes de despliegue y el hallazgo del empaquetado MSI en
-`docs/verificacion-final.md`. Las plantillas de `backend/.env.example` no contienen
-secretos (T046) y el token del WS local se valida y se exige largo y sin espacios
+**Verificación**: 257 pruebas backend, 64 pruebas Rust, `cargo check
+--all-targets` y lint/build de backend, frontend y desktop en verde. API en
+producción con `/api/health`, login, menú y `/privacidad` en `200`. Instalador
+`desktop/installer/CafeteriaITSH_1.0.0_x64.msi` (SHA-256 `18A60E0D…48B708832`).
+Detalle en `docs/verificacion-final.md` ("Cierre v1.0.1") y en el acta
+`docs/acta-cierre-demo.pdf`. Las plantillas de `backend/.env.example` no
+contienen secretos (T046) y el token del WS local se exige largo y sin espacios
 (T047).
 
-**Pendiente para cerrar el sprint**: T045 (despliegue de la API en Render y
-configuración de Supabase) requiere autorización y credenciales del propietario;
-por decisión del controlador queda fuera de este lote. Los cuatro escenarios de
-integración del quickstart se registran como pendientes de despliegue, no como
-fallos. También queda la demo en la máquina anfitriona con WebView2 y clientes
-en la LAN.
+**Cierre**: los cuatro escenarios de integración del quickstart que dependen de
+LAN/WebView2 y la firma de la patrocinadora quedan registrados en
+`docs/expediente-entrega.md` como últimos pasos manuales y como siguiente
+entrega; no bloquean el cierre del MVP. El alcance del sprint se considera
+entregado con la v1.0.1.
 
 ---
 
