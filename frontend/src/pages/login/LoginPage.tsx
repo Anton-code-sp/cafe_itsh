@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { Eye, EyeOff } from "lucide-react";
 import { useAuth } from "../../lib/auth-context";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -13,6 +14,7 @@ export function LoginPage() {
   const location = useLocation();
   const [correo, setCorreo] = useState("");
   const [password, setPassword] = useState("");
+  const [mostrarPassword, setMostrarPassword] = useState(false);
   // Mensaje de la sesión persistida que el núcleo Tauri rechazó al arrancar.
   const [error, setError] = useState<string | null>(
     (location.state as { error?: string } | null)?.error ?? null,
@@ -82,15 +84,30 @@ export function LoginPage() {
         <Label className="mb-1 block" htmlFor="password">
           Contraseña
         </Label>
-        <Input
-          id="password"
-          type="password"
-          required
-          autoComplete="current-password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          className="mb-6"
-        />
+        <div className="relative mb-6">
+          <Input
+            id="password"
+            type={mostrarPassword ? "text" : "password"}
+            required
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className="pr-12"
+          />
+          <button
+            type="button"
+            aria-label={mostrarPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
+            aria-pressed={mostrarPassword}
+            onClick={() => setMostrarPassword((visible) => !visible)}
+            className="absolute inset-y-0 right-0 flex h-11 w-11 items-center justify-center rounded-md text-on-surface-variant transition-colors hover:bg-surface-container-high"
+          >
+            {mostrarPassword ? (
+              <EyeOff className="h-5 w-5" aria-hidden />
+            ) : (
+              <Eye className="h-5 w-5" aria-hidden />
+            )}
+          </button>
+        </div>
 
         <Button type="submit" disabled={loading} className="w-full">
           {loading ? "Entrando…" : "Iniciar sesión"}
