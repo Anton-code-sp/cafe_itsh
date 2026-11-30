@@ -1,48 +1,34 @@
 # Configuración de la app de escritorio
 
-La app Tauri guarda su configuración en:
+La app Tauri **ya trae compilada** la URL de la API de Railway, así que una
+instalación nueva consume datos sin configuración manual:
 
 ```text
-%APPDATA%\com.cafeteriaitsh.escritorio\config.json
+https://api-production-380e9f1c.up.railway.app
 ```
 
-En esta máquina ese archivo ya quedó creado con la URL de la API en Railway:
+En el primer arranque se crea `%APPDATA%\com.cafeteriaitsh.escritorio\config.json`
+con esa URL, un token LAN compartido, puerto 3030 y `wsHost: null`. Ese archivo
+es la fuente de verdad a partir de entonces; se puede editar para apuntar a
+otra API o cambiar el token del WebSocket.
 
-```json
-{
-  "apiUrl": "https://api-production-380e9f1c.up.railway.app",
-  "wsToken": "<secreto local de 48 caracteres>",
-  "wsPuerto": 3030,
-  "wsHost": null
-}
-```
+Para que dos o tres pantallas se vean entre sí en la LAN, todas deben usar el
+mismo `wsToken`. Como el valor por defecto está compilado, basta instalar la
+misma versión en cada máquina; si una cambió el token, copia su `config.json`
+a las demás en la misma ruta.
 
-`wsToken` es el secreto compartido del WebSocket local. Para que dos o tres
-pantallas se vean entre sí, **todas deben tener el mismo `wsToken`**: copia este
-`config.json` a las demás máquinas, en la misma ruta.
+El archivo no se versiona: está fuera del repositorio y contiene el token local.
 
-`wsHost: null` deja que la app elija sola una IP privada de la red local. Si
-selecciona una interfaz virtual (VPN, WSL, Hyper-V), pon ahí la IP LAN real.
+## Cuentas sembradas
 
-El archivo no se versiona: está fuera del repositorio y contiene un secreto.
-
-## Cuentas de prueba sembradas
-
-Correos (fijos, definidos en `backend/src/scripts/seedUsers.ts`):
+Correos fijos (definidos en `backend/src/scripts/seedUsers.ts`):
 
 - `admin@itsx.mx` — rol `administrador`
 - `cajero@itsx.mx` — rol `cajero`
 - `cocinero@itsx.mx` — rol `cocinero`
 
-Las contraseñas son valores aleatorios generados durante el despliegue y
-guardados en las variables de Railway del servicio `api`:
-
-- `SEED_ADMIN_PASSWORD`
-- `SEED_CAJERO_PASSWORD`
-- `SEED_COCINERO_PASSWORD`
-
-El conector MCP de Railway autenticado con OAuth devuelve sólo los nombres de
-las variables, no sus valores; para ver las contraseñas entra a Railway →
-proyecto `cafe-itsh` → servicio `api` → pestaña Variables.
-
-También están ahí `JWT_SECRET`, `PAYMENT_API_KEY` y `NOTIFICATION_API_KEY`.
+Las contraseñas se guardan con hash bcrypt. Si cambias `SEED_ADMIN_PASSWORD`,
+`SEED_CAJERO_PASSWORD` o `SEED_COCINERO_PASSWORD` en Railway y vuelves a
+desplegar, el comando previo ejecuta `backend/dist/scripts/updatePasswords.js`,
+que vuelve a hashear y actualiza las tres cuentas existentes. Para leer o editar
+esos valores entra a Railway → proyecto `cafe-itsh` → servicio `api` → Variables.

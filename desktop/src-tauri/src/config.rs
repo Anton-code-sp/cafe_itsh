@@ -4,9 +4,11 @@
 //! de la terminal que lo compiló. Por eso la configuración vive en
 //! `app_data_dir/config.json`, que se crea en el primer arranque:
 //!
-//! - Si el archivo no existe, se siembra con las variables `API_URL`,
-//!   `WS_TOKEN`, `WS_PUERTO` y `WS_HOST` del proceso (útil en desarrollo) y se
-//!   guarda. A partir de ahí, el archivo es la fuente de verdad.
+//! - Si el archivo no existe, se siembra con los valores por defecto
+//!   compilados (URL de Railway y token LAN), o con las variables `API_URL`,
+//!   `WS_TOKEN`, `WS_PUERTO` y `WS_HOST` del proceso si están definidas. Así una
+//!   instalación nueva consume la API sin configuración manual.
+//! - A partir de ahí, el archivo es la fuente de verdad.
 //! - Si falta `apiUrl` (o está vacío), el comando `estado_configuracion` lo
 //!   reporta con la ruta exacta del archivo a editar. Nunca se inventa un valor
 //!   ni se escribe una credencial en el repositorio.
@@ -19,6 +21,14 @@ use serde::{Deserialize, Serialize};
 
 /// Nombre del archivo dentro de `app_data_dir`.
 pub const NOMBRE_ARCHIVO: &str = "config.json";
+
+/// API pública del despliegue en Railway. Se compila en el binario para que
+/// una instalación nueva sepa de dónde consumir datos sin editar archivos.
+pub const API_URL_PRODUCCION: &str = "https://api-production-380e9f1c.up.railway.app";
+
+/// Token LAN por defecto, compartido por todas las pantallas de la cafetería.
+/// Es sustituible con `WS_TOKEN` o editando `config.json`.
+pub const WS_TOKEN_PREDETERMINADO: &str = "cafe-itsh-lan-2026";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -59,8 +69,11 @@ pub fn ruta_config(carpeta: &Path) -> PathBuf {
 /// Configuración sembrada desde el entorno del proceso (sólo primer arranque).
 fn desde_entorno() -> ConfiguracionApp {
     ConfiguracionApp {
-        api_url: env::var("API_URL").unwrap_or_default().trim_end_matches('/').to_string(),
-        ws_token: env::var("WS_TOKEN").unwrap_or_default(),
+        api_url: env::var("API_URL")
+            .unwrap_or_else(|_| API_URL_PRODUCCION.to_string())
+            .trim_end_matches('/')
+            .to_string(),
+        ws_token: env::var("WS_TOKEN").unwrap_or_else(|_| WS_TOKEN_PREDETERMINADO.to_string()),
         ws_puerto: env::var("WS_PUERTO")
             .ok()
             .and_then(|valor| valor.parse::<u16>().ok())
@@ -179,6 +192,14 @@ mod pruebas {
         guardar(&carpeta, &editada).unwrap();
         assert_eq!(cargar(&carpeta).unwrap(), editada.normalizada());
         let _ = fs::remove_dir_all(&carpeta);
+    }
+
+    #[test]
+    fn el_primer_arranque_ya_sabe_donde_esta_la_api() {
+        let inicial = desde_entorno();
+        assert_eq!(inicial.api_url, "https://api-production-380e9f1c.up.railway.app");
+        assert!(!inicial.ws_token.is_empty());
+        assert!(inicial.listo());
     }
 
     #[test]
