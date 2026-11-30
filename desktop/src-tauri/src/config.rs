@@ -23,7 +23,7 @@ pub const NOMBRE_ARCHIVO: &str = "config.json";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ConfiguracionApp {
-    /// URL base de la API en Render, sin barra final.
+    /// URL base de la API (Railway en producción), sin barra final.
     pub api_url: String,
     /// Secreto compartido del WebSocket local (nunca se devuelve al frontend).
     pub ws_token: String,
