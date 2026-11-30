@@ -14,6 +14,8 @@ COPY frontend/package.json frontend/package-lock.json ./frontend/
 RUN npm ci --prefix frontend
 
 COPY frontend ./frontend
+# La web comparte los helpers de cola y menú con el escritorio.
+COPY desktop/src/lib ./desktop/src/lib
 RUN npm run build --prefix frontend
 
 FROM node:22-alpine

@@ -6,8 +6,10 @@ docs
 node_modules
 backend/node_modules
 frontend/node_modules
-desktop
+desktop/node_modules
+desktop/dist
 desktop/src-tauri/target
+desktop/src-tauri/gen
 **/dist
 **/coverage
 .env
