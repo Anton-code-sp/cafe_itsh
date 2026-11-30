@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* El bundle de Tauri tiene root en desktop/: indicamos dónde están las clases
+   usadas por los componentes compartidos con la web. */
+@source ".";
+
 @theme {
   /* === DESIGN.md — Colors === */
   --color-surface: #f6f1e9;
