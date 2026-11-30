@@ -38,6 +38,7 @@ Ese script aplica `001` (sólo si la base está vacía), `002`, `003` y `004`, y
 las cuentas operativas si las variables `SEED_*` están definidas.
 
 5. Networking → Generate Domain para obtener la URL pública de la API.
+   Dominio generado: `https://api-production-380e9f1c.up.railway.app`.
 6. Verificar `GET /api/health` en ese dominio.
 
 ## Cómo se sirve la web
