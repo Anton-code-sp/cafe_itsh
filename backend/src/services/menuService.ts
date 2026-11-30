@@ -61,8 +61,9 @@ function esFechaIsoValida(valor: string): boolean {
 
 /**
  * Repite el menú de una fecha en otra sin borrar lo ya publicado en el destino:
- * `ON CONFLICT DO NOTHING` conserva los platillos existentes. Devuelve cuántas
- * filas se copiaron y cuántas se omitieron por ya estar en el destino.
+ * `ON CONFLICT DO NOTHING` conserva los platillos existentes. Cuenta el origen
+ * y los insertados en una sola sentencia atómica, así `omitidos` no puede
+ * desfasarse si otra escritura toca la fecha origen entre dos consultas.
  */
 export async function copiarMenuDia(
   fechaOrigen: string,
@@ -75,23 +76,26 @@ export async function copiarMenuDia(
     throw badRequest("La fecha origen y la fecha destino deben ser distintas");
   }
 
-  const { rows: conteo } = await pool.query<{ total: number | string }>(
-    `SELECT COUNT(*)::int AS total FROM menu_dia WHERE fecha = $1`,
-    [fechaOrigen],
-  );
-  const totalOrigen = Number(conteo[0]?.total ?? 0);
-
-  const { rowCount } = await pool.query(
-    `INSERT INTO menu_dia (fecha, platillo_id, precio, disponible, especial)
-     SELECT $2, platillo_id, precio, disponible, especial
-       FROM menu_dia
-      WHERE fecha = $1
-      ON CONFLICT (fecha, platillo_id) DO NOTHING`,
+  const { rows } = await pool.query<{ total: number | string; copiados: number | string }>(
+    `WITH origen AS (
+       SELECT platillo_id, precio, disponible, especial
+         FROM menu_dia
+        WHERE fecha = $1
+     ),
+     insertados AS (
+       INSERT INTO menu_dia (fecha, platillo_id, precio, disponible, especial)
+       SELECT $2, platillo_id, precio, disponible, especial FROM origen
+       ON CONFLICT (fecha, platillo_id) DO NOTHING
+       RETURNING 1
+     )
+     SELECT (SELECT COUNT(*) FROM origen) AS total,
+            (SELECT COUNT(*) FROM insertados) AS copiados`,
     [fechaOrigen, fechaDestino],
   );
 
-  const copiados = rowCount ?? 0;
-  return { copiados, omitidos: Math.max(0, totalOrigen - copiados) };
+  const total = Number(rows[0]?.total ?? 0);
+  const copiados = Number(rows[0]?.copiados ?? 0);
+  return { copiados, omitidos: Math.max(0, total - copiados) };
 }
 
 export async function getMenuDayAdmin(

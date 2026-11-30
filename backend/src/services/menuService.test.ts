@@ -205,24 +205,27 @@ describe("menuService.copiarMenuDia (repetir menú)", () => {
     queryMock.mockReset();
   });
 
-  it("copia de origen a destino → INSERT parametrizado y conteos", async () => {
-    queryMock
-      .mockResolvedValueOnce({ rows: [{ total: 3 }], rowCount: 1 } as never)
-      .mockResolvedValueOnce({ rows: [], rowCount: 2 } as never);
+  it("copia de origen a destino → una sola sentencia CTE con conteos atómicos", async () => {
+    queryMock.mockResolvedValueOnce({
+      rows: [{ total: "3", copiados: "2" }],
+      rowCount: 1,
+    } as never);
 
     const conteo = await copiarMenuDia("2026-10-13", "2026-10-14");
 
     expect(conteo).toEqual({ copiados: 2, omitidos: 1 });
+    expect(queryMock).toHaveBeenCalledTimes(1);
 
-    const [countSql, countParams] = queryMock.mock.calls[0] as [string, unknown[]];
-    expect(countSql).toContain("COUNT(*)");
-    expect(countParams).toEqual(["2026-10-13"]);
-
-    const [sql, params] = queryMock.mock.calls[1] as [string, unknown[]];
+    const [sql, params] = queryMock.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain("WITH origen AS");
+    expect(sql).toContain("insertados AS");
     expect(sql).toContain("INSERT INTO menu_dia (fecha, platillo_id, precio, disponible, especial)");
-    expect(sql).toContain("SELECT $2, platillo_id, precio, disponible, especial");
+    expect(sql).toContain("SELECT $2, platillo_id, precio, disponible, especial FROM origen");
     expect(sql).toContain("WHERE fecha = $1");
     expect(sql).toContain("ON CONFLICT (fecha, platillo_id) DO NOTHING");
+    expect(sql).toContain("RETURNING 1");
+    expect(sql).toContain("(SELECT COUNT(*) FROM origen) AS total");
+    expect(sql).toContain("(SELECT COUNT(*) FROM insertados) AS copiados");
     expect(params).toEqual(["2026-10-13", "2026-10-14"]);
   });
 

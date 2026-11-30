@@ -159,9 +159,10 @@ describe("/api/admin/menu-day (permisos admin)", () => {
   });
 
   it("POST /copy como admin → 200 con conteos", async () => {
-    queryMock
-      .mockResolvedValueOnce({ rows: [{ total: 3 }], rowCount: 1 } as never)
-      .mockResolvedValueOnce({ rows: [], rowCount: 2 } as never);
+    queryMock.mockResolvedValueOnce({
+      rows: [{ total: "3", copiados: "2" }],
+      rowCount: 1,
+    } as never);
 
     const res = await fetch(`${base}/api/admin/menu-day/copy`, {
       method: "POST",
