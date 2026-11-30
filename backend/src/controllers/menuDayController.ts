@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import {
   copiarMenuDia,
+  eliminarMenuPorFecha,
   getMenuDayAdmin,
   publishMenuDay,
   updateMenuDayRow,
@@ -29,6 +30,12 @@ export async function copyMenuDayHandler(req: Request, res: Response): Promise<v
     fechaDestino: string;
   };
   const conteo = await copiarMenuDia(fechaOrigen, fechaDestino);
+  res.status(200).json(conteo);
+}
+
+export async function deleteMenuDayHandler(req: Request, res: Response): Promise<void> {
+  const { fecha } = req.query as { fecha?: string };
+  const conteo = await eliminarMenuPorFecha(fecha ?? "");
   res.status(200).json(conteo);
 }
 

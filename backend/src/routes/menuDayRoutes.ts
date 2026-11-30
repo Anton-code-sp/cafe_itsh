@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
   copyMenuDayHandler,
+  deleteMenuDayHandler,
   getMenuDayHandler,
   publishMenuDayHandler,
   updateMenuDayRowHandler,
@@ -22,6 +23,7 @@ menuDayRouter.use(authenticate, requireRole("administrador"));
 
 menuDayRouter.get("/", validate("query", fechaQuerySchema), getMenuDayHandler);
 menuDayRouter.post("/copy", validate("body", copyMenuDaySchema), copyMenuDayHandler);
+menuDayRouter.delete("/", validate("query", fechaQuerySchema), deleteMenuDayHandler);
 menuDayRouter.post("/", validate("body", publishMenuDaySchema), publishMenuDayHandler);
 menuDayRouter.patch(
   "/:id",

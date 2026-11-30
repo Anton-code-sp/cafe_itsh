@@ -246,3 +246,26 @@ describe("menuService.copiarMenuDia (repetir menú)", () => {
     expect(queryMock).not.toHaveBeenCalled();
   });
 });
+
+describe("menuService.eliminarMenuPorFecha", () => {
+  beforeEach(() => {
+    queryMock.mockReset();
+  });
+
+  it("borra solo las filas de la fecha indicada", async () => {
+    queryMock.mockResolvedValueOnce({ rows: [], rowCount: 46 } as never);
+    const resultado = await import("./menuService.js").then((m) => m.eliminarMenuPorFecha("2026-12-01"));
+    expect(resultado).toEqual({ eliminadas: 46 });
+    expect(queryMock).toHaveBeenCalledTimes(1);
+    const sql = queryMock.mock.calls[0][0] as string;
+    expect(sql).toContain("DELETE FROM menu_dia WHERE fecha = $1");
+    expect(queryMock.mock.calls[0][1]).toEqual(["2026-12-01"]);
+  });
+
+  it("fecha inválida o ausente → 400 sin tocar la BD", async () => {
+    const m = await import("./menuService.js");
+    await expect(m.eliminarMenuPorFecha("13/12/2026")).rejects.toMatchObject({ status: 400 });
+    await expect(m.eliminarMenuPorFecha("")).rejects.toMatchObject({ status: 400 });
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+});

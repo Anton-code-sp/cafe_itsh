@@ -177,4 +177,32 @@ describe("/api/admin/menu-day (permisos admin)", () => {
     const body = (await res.json()) as { copiados: number; omitidos: number };
     expect(body).toEqual({ copiados: 2, omitidos: 1 });
   });
+describe("DELETE /api/admin/menu-day (limpieza por fecha)", () => {
+  it("cocinero → 403", async () => {
+    const res = await fetch(`${base}/api/admin/menu-day?fecha=2026-12-01`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${tokenFor("cocinero")}` },
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it("admin con fecha inválida → 400", async () => {
+    const res = await fetch(`${base}/api/admin/menu-day?fecha=13/12/2026`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${tokenFor("administrador")}` },
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("admin → 200 con el número de filas eliminadas", async () => {
+    queryMock.mockResolvedValueOnce({ rows: [], rowCount: 46 } as never);
+    const res = await fetch(`${base}/api/admin/menu-day?fecha=2026-12-01`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${tokenFor("administrador")}` },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ eliminadas: 46 });
+  });
+});
+
 });

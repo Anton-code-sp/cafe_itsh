@@ -98,6 +98,15 @@ export async function copiarMenuDia(
   return { copiados, omitidos: Math.max(0, total - copiados) };
 }
 
+/**Elimina todas las filas publicadas en una fecha (limpieza administrativa). */
+export async function eliminarMenuPorFecha(fecha: string): Promise<{ eliminadas: number }> {
+  if (!fecha || !esFechaIsoValida(fecha)) {
+    throw badRequest("La fecha debe ser válida y tener el formato YYYY-MM-DD");
+  }
+  const { rowCount } = await pool.query(`DELETE FROM menu_dia WHERE fecha = $1`, [fecha]);
+  return { eliminadas: rowCount ?? 0 };
+}
+
 export async function getMenuDayAdmin(
   fecha?: string,
 ): Promise<{ fecha: string; items: MenuDayRow[] }> {
