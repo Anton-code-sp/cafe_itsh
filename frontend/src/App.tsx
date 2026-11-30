@@ -6,6 +6,7 @@ import { ProtectedRoute } from "./components/ProtectedRoute";
 import { SesionEscritorio } from "./components/SesionEscritorio";
 import { ConfiguracionEscritorio } from "./components/ConfiguracionEscritorio";
 import { LoginPage } from "./pages/login/LoginPage";
+import { CambiarContrasenaPage } from "./pages/cuenta/CambiarContrasenaPage";
 import { AdminLayout } from "./pages/admin/AdminLayout";
 import { AdminHomePage } from "./pages/admin/AdminHomePage";
 import { UsersPage } from "./pages/admin/UsersPage";
@@ -44,6 +45,12 @@ export default function App() {
           <ConfiguracionEscritorio />
           <Routes>
             <Route path="/login" element={<LoginPage />} />
+
+            {/* Cualquier rol con sesión puede cambiar su contraseña; en Tauri
+                tampoco se filtra aquí porque `usuario` no tiene escritorio. */}
+            <Route element={<ProtectedRoute />}>
+              <Route path="/cambiar-contraseña" element={<CambiarContrasenaPage />} />
+            </Route>
 
             <Route
               element={

@@ -85,6 +85,17 @@ export async function registrarSesionEnEscritorio(token: string, rol: string): P
   }
 }
 
+/** Cambia la propia contraseña; el JWT vigente sigue siendo válido. */
+export function cambiarContrasena(
+  passwordActual: string,
+  passwordNueva: string,
+): Promise<void> {
+  return api<void>("/auth/change-password", {
+    method: "POST",
+    body: { passwordActual, passwordNueva },
+  });
+}
+
 interface ApiOptions {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
